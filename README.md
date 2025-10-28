@@ -52,11 +52,7 @@ uv run logprob-verify --help
 
 ## Quick Start
 
-Run a full end-to-end test flow with successful and unsuccessful test cases:
-
-```bash
-tash test:integration
-```
+You can run the verifier locally end-to-end with vLLM:
 
 ### Setup a Local vLLM Server
 
@@ -169,7 +165,21 @@ Run `task --list` to see all available commands.
 
 ### Integration Tests
 
-End-to-end tests that start actual vLLM servers and verify the complete workflow.
+You can download the models used in the integration tests with the following command:
+
+```bash
+./scripts/download_models.sh
+```
+
+This will download the models to the `models` directory.
+
+Run a full end-to-end test flow with successful and unsuccessful test cases:
+
+```bash
+tash test:integration
+```
+
+You can also run the integration tests manually:
 
 **Test 1: Successful Verification (Same Model)**
 
