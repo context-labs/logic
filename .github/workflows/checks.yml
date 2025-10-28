@@ -33,11 +33,8 @@ jobs:
       with:
         bun-version: latest
 
-    - name: Install backend dependencies
-      run: task backend:setup
+    - name: Install dependencies
+      run: task setup
 
-    - name: Install frontend dependencies
-      run: task frontend:setup
-
-    - name: Run checks (formatting, linting, TypeScript)
+    - name: Run checks (formatting, linting, tests)
       run: task check
