@@ -17,6 +17,12 @@ When an LLM generates a response, it produces log probabilities for each token. 
 - 📦 **Production Ready**: Clean, tested, and well-documented codebase
 - 🐍 **Python Library**: Can be used programmatically in your own code
 
+The core verification logic is implemented in the following files:
+
+- `src/core.py`: Core verification logic/utils
+- `src/sample.py`: Utils for generating verification data from an OpenAI-compatible API
+- `src/verify.py`: Utils for verifying responses with a known vLLM instance
+
 ## Installation
 
 ### Prerequisites
