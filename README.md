@@ -21,9 +21,10 @@ When an LLM generates a response, it produces log probabilities for each token. 
 
 ### Prerequisites
 
-- Python 3.11 or higher
-- [uv](https://github.com/astral-sh/uv) package manager (recommended)
-- [Task](https://taskfile.dev) task runner (optional, for development)
+- [Python](https://www.python.org) 3.11 or higher
+- [uv](https://github.com/astral-sh/uv) package manager
+- [Task](https://taskfile.dev) task runner
+- [vLLM](https://github.com/vllm-project/vllm) inference engine
 
 ### Setup
 
@@ -248,8 +249,3 @@ Contributions welcome! Please:
 ## License
 
 MIT License - see [LICENSE](LICENSE) file for details.
-
-## Support
-
-- 🐛 Issues: Open an issue on GitHub
-- 💬 Discussions: GitHub Discussions
