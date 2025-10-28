@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "A tool for verifying LLM responses using log probability distributions"
 readme = "README.md"
 requires-python = ">=3.11"
-authors = [{ name = "Context Labs", email = "hello@context.so" }]
+authors = [{ name = "Inference.net", email = "support@inference.net" }]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
