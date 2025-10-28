@@ -183,7 +183,7 @@ This will download the models to the `models` directory.
 Run a full end-to-end test flow with successful and unsuccessful test cases:
 
 ```bash
-tash test:integration
+task test:integration
 ```
 
 You can also run the integration tests manually:
