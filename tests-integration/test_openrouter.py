@@ -89,11 +89,11 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key):
         "--api-key", api_key,
         "--prompt", prompt,
         "--no-stream",  # OpenRouter may not return logprobs in streaming mode
-        "--skip-token-ids"  # OpenRouter doesn't support return_tokens_as_token_ids
+        # Try WITH token IDs - OpenRouter might support return_tokens_as_token_ids
     ]
 
     print_info(f"OpenRouter Model: {openrouter_model}")
-    # cmd is: [uv, run, logprob-sample, --endpoint, URL, --model, MODEL, --api-key, KEY, --prompt, TEXT, --no-stream, --skip-token-ids]
+    # cmd is: [uv, run, logprob-sample, --endpoint, URL, --model, MODEL, --api-key, KEY, --prompt, TEXT, --no-stream]
     print_info(f"Command: {' '.join(cmd[:7])} --api-key <hidden> {' '.join(cmd[9:])}")
 
     result = subprocess.run(cmd, capture_output=True, text=True)

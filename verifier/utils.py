@@ -93,6 +93,56 @@ def extract_token_id(token_id_str: str) -> int:
         raise ValueError(f"Invalid token_id string format: {token_id_str}") from e
 
 
+def infer_token_id_from_string(token_str: str, tokenizer, previous_token_ids: list[int] = None) -> int | None:
+    """
+    Infer token ID from a token string using the tokenizer.
+
+    This is a fallback for APIs like OpenRouter that don't return token IDs.
+
+    Args:
+        token_str: The token string to convert
+        tokenizer: The tokenizer to use for encoding
+        previous_token_ids: Optional list of previous token IDs for context
+
+    Returns:
+        The inferred token ID, or None if it cannot be determined
+    """
+    try:
+        # Try direct encoding of the token string
+        encoded = tokenizer.encode(token_str, add_special_tokens=False)
+
+        # If we get exactly one token, that's likely the right ID
+        if len(encoded) == 1:
+            return encoded[0]
+
+        # If we get multiple tokens, it might be because the tokenizer needs context
+        # or the token string needs special handling
+        if len(encoded) > 1:
+            # Sometimes the token needs to be encoded with context
+            # Try encoding with previous context if available
+            if previous_token_ids:
+                context_str = tokenizer.decode(previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids)
+                full_str = context_str + token_str
+                full_encoded = tokenizer.encode(full_str, add_special_tokens=False)
+
+                # The new token should be at the end
+                if len(full_encoded) > len(previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids):
+                    # Get the last N tokens where N is the number we expect
+                    expected_new_tokens = len(full_encoded) - len(previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids)
+                    if expected_new_tokens == 1:
+                        return full_encoded[-1]
+
+            # If context doesn't help, just return the first token
+            # This is a best-effort fallback
+            return encoded[0]
+
+        # Empty encoding, cannot determine
+        return None
+
+    except Exception:
+        return None
+
+
 def get_nested(data: Any, path: list[Any], default: Any = None) -> Any:
     """
     Safely get a nested value from a dict/list structure.

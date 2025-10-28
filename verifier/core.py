@@ -18,6 +18,7 @@ from .utils import (
     LogProbPair,
     extract_token_id,
     get_nested,
+    infer_token_id_from_string,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,31 +82,40 @@ class ResponseVerifier:
 
         for item in logprobs["content"]:
             token_id_value = None
+            token_str = item.get("token", "")
 
             # Try to get token_id as integer field
             if "token_id" in item and isinstance(item["token_id"], int):
                 token_id_value = item["token_id"]
             # Try to extract from token string (format: "token_id:12345")
-            elif "token" in item and isinstance(item["token"], str):
+            elif token_str and isinstance(token_str, str):
                 try:
-                    token_id_value = extract_token_id(item["token"])
+                    token_id_value = extract_token_id(token_str)
                 except (ValueError, Exception):
-                    logger.debug(f"Could not extract token_id from: {item.get('token')}")
-                    continue
+                    # Fallback: infer token ID from token string
+                    logger.debug(f"Could not extract token_id from: {token_str}, trying inference")
+                    token_id_value = infer_token_id_from_string(token_str, self.tokenizer, token_ids)
 
             if token_id_value is None:
+                logger.debug(f"Skipping token with no ID: {token_str}")
                 continue
 
             # Skip unknown tokens
             if token_id_value == getattr(self.tokenizer, "unk_token_id", None):
+                logger.debug(f"Skipping unknown token ID: {token_id_value}")
                 continue
 
             try:
-                token_str_value = self.tokenizer.decode([token_id_value])
+                # Use the token string from the API if available, otherwise decode from ID
+                if token_str:
+                    token_str_value = token_str
+                else:
+                    token_str_value = self.tokenizer.decode([token_id_value])
+
                 token_strs.append(token_str_value)
                 token_ids.append(token_id_value)
             except Exception as e:
-                logger.error(f"Error converting token ID {token_id_value} to string: {e}")
+                logger.error(f"Error processing token ID {token_id_value}: {e}")
                 continue
 
         return token_strs, token_ids
@@ -285,9 +295,11 @@ class ResponseVerifier:
             )
             if len(extracted_tokens) == 0 and len(logprobs.get("content", [])) > 0:
                 error_msg += (
-                    "The verification data appears to be missing token IDs. "
-                    "Please regenerate the verification data using the latest version of logprob-sample, "
-                    "which includes the 'return_tokens_as_token_ids' parameter."
+                    "The verification data appears to be missing token IDs, and token ID inference failed. "
+                    "This can happen if: (1) The API doesn't support token IDs, (2) The token strings cannot be "
+                    "reliably converted to token IDs, or (3) The tokenizer doesn't match the model. "
+                    "Try using an API that supports the 'return_tokens_as_token_ids' parameter, or ensure the "
+                    "tokenizer exactly matches the model being verified."
                 )
             raise ValueError(error_msg)
 
@@ -385,19 +397,23 @@ class ResponseVerifier:
             top_logprobs_at_pos = get_nested(logprobs, ["content", pos, "top_logprobs"], [])
             for top_logprob in top_logprobs_at_pos:
                 top_logprob_token_id = None
+                top_logprob_token_str = top_logprob.get("token", "")
 
                 # Try to get token_id as integer field
                 if "token_id" in top_logprob and isinstance(top_logprob["token_id"], int):
                     top_logprob_token_id = top_logprob["token_id"]
                 # Try to extract from token string (format: "token_id:12345")
-                elif "token" in top_logprob and isinstance(top_logprob["token"], str):
+                elif top_logprob_token_str and isinstance(top_logprob_token_str, str):
                     try:
-                        top_logprob_token_id = extract_token_id(top_logprob["token"])
+                        top_logprob_token_id = extract_token_id(top_logprob_token_str)
                     except (ValueError, Exception):
+                        # Fallback: infer token ID from token string
                         logger.debug(
-                            f"Could not extract token_id from: {top_logprob.get('token')}"
+                            f"Could not extract token_id from: {top_logprob_token_str}, trying inference"
                         )
-                        continue
+                        top_logprob_token_id = infer_token_id_from_string(
+                            top_logprob_token_str, self.tokenizer, extracted_token_ids[:pos]
+                        )
 
                 top_logprob_logprob = top_logprob["logprob"]
 

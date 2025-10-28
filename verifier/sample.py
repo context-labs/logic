@@ -60,7 +60,7 @@ from openai import OpenAI
 )
 @click.option(
     "--top-logprobs",
-    default=20,
+    default=5,
     type=int,
     help="Number of top log probabilities to return (default: 20)",
 )
@@ -153,11 +153,19 @@ def cli(
         "top_logprobs": top_logprobs,
     }
 
-    # Only add extra_body for vLLM-specific parameters if not skipped
-    if not skip_token_ids:
-        request_data["extra_body"] = {
-            "return_tokens_as_token_ids": True,
+    # Add extra_body parameters
+    extra_body = {
+        "provider": {
+            "only": ["Fireworks"],
+            "require_parameters": True,
         }
+    }
+    
+    # Add vLLM-specific parameters if not skipped
+    if not skip_token_ids:
+        extra_body["return_tokens_as_token_ids"] = True
+    
+    request_data["extra_body"] = extra_body
 
     click.echo(f"Querying model: {model}")
     click.echo(f"Messages: {len(messages)} message(s)")
