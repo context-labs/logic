@@ -25,6 +25,13 @@ tasks:
         echo "==> Running tests";
         uv run python -m pytest;
 
+  test:integration:
+    desc: Run integration tests
+    cmds:
+      - |
+        echo "==> Running integration tests";
+        ./scripts/test.sh;
+
   lint:
     desc: Run linting checks
     cmds:
