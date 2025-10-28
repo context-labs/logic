@@ -50,6 +50,8 @@ task clean          # Clean up generated files
 # Start vLLM server
 python -m vllm.entrypoints.openai.api_server --model Qwen/Qwen2-1.5B-Instruct --port 8000
 
+python -m vllm.entrypoints.openai.api_server --model meta-llama/Llama-3.1-8B-Instruct --port 8000
+
 # Generate verification data
 uv run logprob-sample --endpoint http://localhost:8000/v1 --model Qwen/Qwen2-1.5B-Instruct --prompt "Explain quantum computing"
 
