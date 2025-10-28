@@ -4,7 +4,7 @@ Unit tests for utility functions.
 
 import pytest
 
-from verifier.utils import (
+from src.utils import (
     InvalidLogprobsError,
     KSTestResult,
     LogProbPair,

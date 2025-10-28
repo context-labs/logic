@@ -225,20 +225,20 @@ uv sync                  # Install project
 
 ```bash
 # Default: Qwen/Qwen2-1.5B-Instruct (~3GB download)
-python tests-integration/test_success.py
+python tests/integration/test_success.py
 
 # Custom model
-python tests-integration/test_success.py --sampling-model "Qwen/Qwen2.5-3B-Instruct"
+python tests/integration/test_success.py --sampling-model "Qwen/Qwen2.5-3B-Instruct"
 ```
 
 **Test 2: Failed Verification (Different Models)**
 
 ```bash
 # Default: Qwen2-1.5B vs Llama-3.1-8B (~19GB total)
-python tests-integration/test_failure.py
+python tests/integration/test_failure.py
 
 # Custom models
-python tests-integration/test_failure.py \
+python tests/integration/test_failure.py \
   --sampling-model "Qwen/Qwen2-1.5B-Instruct" \
   --verifier-model "Qwen/Qwen2.5-3B-Instruct"
 ```
@@ -253,20 +253,21 @@ python tests-integration/test_failure.py \
 
 ```
 logic/
-├── verifier/            # Main package
+├── src/                 # Main package
 │   ├── __init__.py      # Package exports
 │   ├── core.py          # Core verification logic
 │   ├── utils.py         # Utility functions
 │   ├── sample.py        # Sample CLI tool
 │   └── verify.py        # Verify CLI tool
-├── tests/               # Unit tests
-│   ├── test_core.py
-│   └── test_utils.py
-├── tests-integration/   # End-to-end integration tests
-│   ├── test_success.py
-│   └── test_failure.py
-├── tests-openrouter/    # Integration tests with OpenRouter
-│   ├── test_openrouter.py
+├── tests/               # All tests
+│   ├── unit/            # Unit tests
+│   │   ├── test_core.py
+│   │   └── test_utils.py
+│   ├── integration/     # End-to-end integration tests
+│   │   ├── test_success.py
+│   │   └── test_failure.py
+│   └── providers/       # Provider-specific tests
+│       └── test_openrouter.py
 ├── pyproject.toml       # Project metadata
 ├── uv.lock             # Locked dependencies
 ├── Taskfile.yml        # Task definitions

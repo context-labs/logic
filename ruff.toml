@@ -24,7 +24,7 @@ ignore = [
 
 [lint.per-file-ignores]
 "__init__.py" = ["F401"]  # Allow unused imports in __init__.py
-"tests/*" = ["N802", "N803"]  # Allow uppercase in test names
+"tests/**/*" = ["N802", "N803"]  # Allow uppercase in test names
 
 [format]
 quote-style = "double"

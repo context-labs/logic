@@ -7,16 +7,16 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 
-from verifier.core import ResponseVerifier
-from verifier.utils import InvalidLogprobsError, LogProbPair
+from src.core import ResponseVerifier
+from src.utils import InvalidLogprobsError, LogProbPair
 
 
 @pytest.fixture
 def mock_verifier():
     """Create a mock verifier without initializing tokenizer."""
     with (
-        patch("verifier.core.AutoTokenizer.from_pretrained"),
-        patch("verifier.core.AsyncOpenAI"),
+        patch("src.core.AutoTokenizer.from_pretrained"),
+        patch("src.core.AsyncOpenAI"),
     ):
         verifier = ResponseVerifier(
             model_endpoint="http://localhost:8000/v1",
