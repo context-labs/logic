@@ -68,17 +68,16 @@ def start_vllm(model, port):
     print_step(f"Starting vLLM server with {model} on port {port}")
 
     cmd = [
-        "python", "-m", "vllm.entrypoints.openai.api_server",
-        "--model", model,
-        "--port", str(port)
+        "python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        model,
+        "--port",
+        str(port),
     ]
 
-    process = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True
-    )
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     # Wait for server to be ready
     print_info("Waiting for server to start...")
@@ -86,6 +85,7 @@ def start_vllm(model, port):
     for i in range(max_attempts):
         try:
             import urllib.request
+
             urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
             print_success(f"vLLM server started successfully")
             return process
@@ -118,10 +118,15 @@ def run_logprob_sample(endpoint, model, prompt):
     print_step("Running logprob-sample")
 
     cmd = [
-        "uv", "run", "logprob-sample",
-        "--endpoint", endpoint,
-        "--model", model,
-        "--prompt", prompt
+        "uv",
+        "run",
+        "logprob-sample",
+        "--endpoint",
+        endpoint,
+        "--model",
+        model,
+        "--prompt",
+        prompt,
     ]
 
     print_info(f"Command: {' '.join(cmd)}")
@@ -151,10 +156,15 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
     print_step("Running logprob-verify")
 
     cmd = [
-        "uv", "run", "logprob-verify",
-        "-f", str(verification_file),
-        "--verifier-endpoint", verifier_endpoint,
-        "--verifier-model", verifier_model
+        "uv",
+        "run",
+        "logprob-verify",
+        "-f",
+        str(verification_file),
+        "--verifier-endpoint",
+        verifier_endpoint,
+        "--verifier-model",
+        verifier_model,
     ]
 
     print_info(f"Command: {' '.join(cmd)}")
@@ -179,12 +189,12 @@ def parse_args():
     parser.add_argument(
         "--sampling-model",
         default=DEFAULT_MODEL,
-        help=f"Model to use for sampling (default: {DEFAULT_MODEL})"
+        help=f"Model to use for sampling (default: {DEFAULT_MODEL})",
     )
     parser.add_argument(
         "--verifier-model",
         default=None,
-        help="Model to use for verification (default: same as sampling model)"
+        help="Model to use for verification (default: same as sampling model)",
     )
     return parser.parse_args()
 
@@ -192,13 +202,15 @@ def parse_args():
 def main():
     """Main test function."""
     args = parse_args()
-    
+
     sampling_model = args.sampling_model
-    verifier_model = args.verifier_model or sampling_model  # Use sampling model if verifier not specified
-    
-    print(f"\n{'='*60}")
+    verifier_model = (
+        args.verifier_model or sampling_model
+    )  # Use sampling model if verifier not specified
+
+    print(f"\n{'=' * 60}")
     print(f"Integration Test: SUCCESSFUL VERIFICATION (Same Model)")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     print_info(f"Sampling Model:     {sampling_model}")
     print_info(f"Verification Model: {verifier_model}")
 
@@ -233,7 +245,9 @@ def main():
             return 0
         elif result.returncode == 2:
             print_error("Verification UNCERTAIN (exit code 2)")
-            print_error("This might happen with small models. Consider using larger models or more samples.")
+            print_error(
+                "This might happen with small models. Consider using larger models or more samples."
+            )
             return 1
         else:
             print_error(f"Verification FAILED (exit code {result.returncode})")
@@ -243,6 +257,7 @@ def main():
     except Exception as e:
         print_error(f"Test failed with exception: {e}")
         import traceback
+
         traceback.print_exc()
         return 1
 
@@ -251,9 +266,9 @@ def main():
         if vllm_process:
             kill_vllm(vllm_process)
 
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print(f"Test completed")
-        print(f"{'='*60}\n")
+        print(f"{'=' * 60}\n")
 
 
 if __name__ == "__main__":

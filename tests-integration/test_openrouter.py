@@ -83,11 +83,17 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key):
     print_step("Running logprob-sample with OpenRouter")
 
     cmd = [
-        "uv", "run", "logprob-sample",
-        "--endpoint", OPENROUTER_ENDPOINT,
-        "--model", openrouter_model,
-        "--api-key", api_key,
-        "--prompt", prompt,
+        "uv",
+        "run",
+        "logprob-sample",
+        "--endpoint",
+        OPENROUTER_ENDPOINT,
+        "--model",
+        openrouter_model,
+        "--api-key",
+        api_key,
+        "--prompt",
+        prompt,
         "--no-stream",  # OpenRouter may not return logprobs in streaming mode
         # Try WITH token IDs - OpenRouter might support return_tokens_as_token_ids
     ]
@@ -108,7 +114,9 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key):
         print_info(f"  curl -X POST {OPENROUTER_ENDPOINT}/chat/completions \\")
         print_info(f"    -H 'Authorization: Bearer YOUR_KEY' \\")
         print_info(f"    -H 'Content-Type: application/json' \\")
-        print_info(f"    -d '{{\"model\":\"{openrouter_model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"test\"}}],\"logprobs\":true}}'")
+        print_info(
+            f'    -d \'{{"model":"{openrouter_model}","messages":[{{"role":"user","content":"test"}}],"logprobs":true}}\''
+        )
         return None
 
     print_success("Sample generated successfully via OpenRouter")
@@ -150,17 +158,16 @@ def start_vllm(model, port):
     print_step(f"Starting local vLLM server with {model} on port {port}")
 
     cmd = [
-        "python", "-m", "vllm.entrypoints.openai.api_server",
-        "--model", model,
-        "--port", str(port)
+        "python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        model,
+        "--port",
+        str(port),
     ]
 
-    process = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True
-    )
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     # Wait for server to be ready
     print_info("Waiting for server to start...")
@@ -168,6 +175,7 @@ def start_vllm(model, port):
     for i in range(max_attempts):
         try:
             import urllib.request
+
             urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
             print_success(f"vLLM server started successfully")
             return process
@@ -219,10 +227,15 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
     print_step("Running logprob-verify with local vLLM")
 
     cmd = [
-        "uv", "run", "logprob-verify",
-        "-f", str(verification_file),
-        "--verifier-endpoint", verifier_endpoint,
-        "--verifier-model", verifier_model
+        "uv",
+        "run",
+        "logprob-verify",
+        "-f",
+        str(verification_file),
+        "--verifier-endpoint",
+        verifier_endpoint,
+        "--verifier-model",
+        verifier_model,
     ]
 
     print_info(f"Local Verifier Model: {verifier_model}")
@@ -242,18 +255,16 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
 
 def parse_args():
     """Parse command line arguments."""
-    parser = argparse.ArgumentParser(
-        description="Integration test for OpenRouter verification"
-    )
+    parser = argparse.ArgumentParser(description="Integration test for OpenRouter verification")
     parser.add_argument(
         "--openrouter-model",
         default=DEFAULT_OPENROUTER_MODEL,
-        help=f"Model name for OpenRouter (default: {DEFAULT_OPENROUTER_MODEL})"
+        help=f"Model name for OpenRouter (default: {DEFAULT_OPENROUTER_MODEL})",
     )
     parser.add_argument(
         "--local-model",
         default=DEFAULT_LOCAL_MODEL,
-        help=f"Model name for local vLLM (default: {DEFAULT_LOCAL_MODEL})"
+        help=f"Model name for local vLLM (default: {DEFAULT_LOCAL_MODEL})",
     )
     return parser.parse_args()
 
@@ -268,9 +279,9 @@ def main():
     openrouter_model = args.openrouter_model
     local_model = args.local_model
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"Integration Test: OpenRouter Verification")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     print_info(f"OpenRouter Model: {openrouter_model}")
     print_info(f"Local Model:      {local_model}")
 
@@ -286,9 +297,7 @@ def main():
         cleanup_old_results()
 
         # Run logprob-sample with OpenRouter (no local vLLM needed yet)
-        verification_file = run_logprob_sample_openrouter(
-            openrouter_model, PROMPT, api_key
-        )
+        verification_file = run_logprob_sample_openrouter(openrouter_model, PROMPT, api_key)
         if not verification_file:
             print_error("Failed to generate verification data from OpenRouter")
             return 1
@@ -328,6 +337,7 @@ def main():
     except Exception as e:
         print_error(f"Test failed with exception: {e}")
         import traceback
+
         traceback.print_exc()
         return 1
 
@@ -336,9 +346,9 @@ def main():
         if vllm_process:
             kill_vllm(vllm_process)
 
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print(f"Test completed")
-        print(f"{'='*60}\n")
+        print(f"{'=' * 60}\n")
 
 
 if __name__ == "__main__":

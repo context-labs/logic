@@ -93,7 +93,9 @@ def extract_token_id(token_id_str: str) -> int:
         raise ValueError(f"Invalid token_id string format: {token_id_str}") from e
 
 
-def infer_token_id_from_string(token_str: str, tokenizer, previous_token_ids: list[int] = None) -> int | None:
+def infer_token_id_from_string(
+    token_str: str, tokenizer, previous_token_ids: list[int] = None
+) -> int | None:
     """
     Infer token ID from a token string using the tokenizer.
 
@@ -121,14 +123,22 @@ def infer_token_id_from_string(token_str: str, tokenizer, previous_token_ids: li
             # Sometimes the token needs to be encoded with context
             # Try encoding with previous context if available
             if previous_token_ids:
-                context_str = tokenizer.decode(previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids)
+                context_str = tokenizer.decode(
+                    previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids
+                )
                 full_str = context_str + token_str
                 full_encoded = tokenizer.encode(full_str, add_special_tokens=False)
 
                 # The new token should be at the end
-                if len(full_encoded) > len(previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids):
+                if len(full_encoded) > len(
+                    previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids
+                ):
                     # Get the last N tokens where N is the number we expect
-                    expected_new_tokens = len(full_encoded) - len(previous_token_ids[-5:] if len(previous_token_ids) > 5 else previous_token_ids)
+                    expected_new_tokens = len(full_encoded) - len(
+                        previous_token_ids[-5:]
+                        if len(previous_token_ids) > 5
+                        else previous_token_ids
+                    )
                     if expected_new_tokens == 1:
                         return full_encoded[-1]
 

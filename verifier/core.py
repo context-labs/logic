@@ -94,7 +94,9 @@ class ResponseVerifier:
                 except (ValueError, Exception):
                     # Fallback: infer token ID from token string
                     logger.debug(f"Could not extract token_id from: {token_str}, trying inference")
-                    token_id_value = infer_token_id_from_string(token_str, self.tokenizer, token_ids)
+                    token_id_value = infer_token_id_from_string(
+                        token_str, self.tokenizer, token_ids
+                    )
 
             if token_id_value is None:
                 logger.debug(f"Skipping token with no ID: {token_str}")
@@ -290,9 +292,7 @@ class ResponseVerifier:
         logger.info(f"Number of tokens: {len(logprobs['content'])}")
 
         if len(extracted_tokens) < 2:
-            error_msg = (
-                f"Response too short for verification: only {len(extracted_tokens)} tokens extracted. "
-            )
+            error_msg = f"Response too short for verification: only {len(extracted_tokens)} tokens extracted. "
             if len(extracted_tokens) == 0 and len(logprobs.get("content", [])) > 0:
                 error_msg += (
                     "The verification data appears to be missing token IDs, and token ID inference failed. "

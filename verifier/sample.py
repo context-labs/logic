@@ -160,11 +160,11 @@ def cli(
             "require_parameters": True,
         }
     }
-    
+
     # Add vLLM-specific parameters if not skipped
     if not skip_token_ids:
         extra_body["return_tokens_as_token_ids"] = True
-    
+
     request_data["extra_body"] = extra_body
 
     click.echo(f"Querying model: {model}")
@@ -258,8 +258,8 @@ def cli(
         click.echo(f"  Response length: {len(full_content)} characters")
 
         # Safe check for logprobs
-        if response_data['logprobs'] is not None and isinstance(response_data['logprobs'], dict):
-            logprobs_count = len(response_data['logprobs'].get('content', []))
+        if response_data["logprobs"] is not None and isinstance(response_data["logprobs"], dict):
+            logprobs_count = len(response_data["logprobs"].get("content", []))
         else:
             logprobs_count = 0
 
@@ -267,14 +267,16 @@ def cli(
 
         # Check if logprobs were missing and fail after saving
         if missing_logprobs:
-            click.echo("\n" + "="*60, err=True)
+            click.echo("\n" + "=" * 60, err=True)
             click.echo("ERROR: API did not return logprobs data.", err=True)
-            click.echo("="*60, err=True)
+            click.echo("=" * 60, err=True)
             click.echo("\nThis can happen if:", err=True)
             click.echo("  - The model doesn't support logprobs", err=True)
             click.echo("  - The API provider doesn't support logprobs", err=True)
             if stream:
-                click.echo("  - The API provider doesn't support logprobs in streaming mode", err=True)
+                click.echo(
+                    "  - The API provider doesn't support logprobs in streaming mode", err=True
+                )
                 click.echo("  - Try using --no-stream instead", err=True)
             click.echo("  - The logprobs parameter was not properly forwarded", err=True)
             click.echo(f"\nEndpoint: {endpoint}", err=True)
