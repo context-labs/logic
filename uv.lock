@@ -344,7 +344,7 @@ wheels = [
 ]
 
 [[package]]
-name = "logprob-verifier"
+name = "logic"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
