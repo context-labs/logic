@@ -60,7 +60,7 @@ from openai import OpenAI
 )
 @click.option(
     "--top-logprobs",
-    default=5,
+    default=20,
     type=int,
     help="Number of top log probabilities to return (default: 20)",
 )
@@ -153,13 +153,16 @@ def cli(
         "top_logprobs": top_logprobs,
     }
 
-    # Add extra_body parameters
-    extra_body = {
-        "provider": {
-            "only": ["Fireworks"],
-            "require_parameters": True,
+    # OpenRouter-specific parameters
+    if "openrouter" in endpoint.lower():
+        extra_body = {
+            "provider": {
+                # "only": ["Fireworks"],
+                "require_parameters": True,
+            }
         }
-    }
+    else:
+        extra_body = {}
 
     # Add vLLM-specific parameters if not skipped
     if not skip_token_ids:

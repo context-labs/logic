@@ -18,7 +18,6 @@ from .utils import (
     LogProbPair,
     extract_token_id,
     get_nested,
-    infer_token_id_from_string,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,11 +91,8 @@ class ResponseVerifier:
                 try:
                     token_id_value = extract_token_id(token_str)
                 except (ValueError, Exception):
-                    # Fallback: infer token ID from token string
-                    logger.debug(f"Could not extract token_id from: {token_str}, trying inference")
-                    token_id_value = infer_token_id_from_string(
-                        token_str, self.tokenizer, token_ids
-                    )
+                    logger.debug(f"Could not extract token_id from: {token_str}")
+                    continue
 
             if token_id_value is None:
                 logger.debug(f"Skipping token with no ID: {token_str}")
@@ -404,13 +400,8 @@ class ResponseVerifier:
                     try:
                         top_logprob_token_id = extract_token_id(top_logprob_token_str)
                     except (ValueError, Exception):
-                        # Fallback: infer token ID from token string
-                        logger.debug(
-                            f"Could not extract token_id from: {top_logprob_token_str}, trying inference"
-                        )
-                        top_logprob_token_id = infer_token_id_from_string(
-                            top_logprob_token_str, self.tokenizer, extracted_token_ids[:pos]
-                        )
+                        logger.debug(f"Could not extract token_id from: {top_logprob_token_str}")
+                        continue
 
                 top_logprob_logprob = top_logprob["logprob"]
 
