@@ -11,6 +11,7 @@ This test:
 """
 
 import argparse
+import contextlib
 import subprocess
 import sys
 import time
@@ -111,13 +112,11 @@ def kill_vllm(process):
             process.wait()
 
         # Also kill any lingering vllm processes on this port
-        try:
+        with contextlib.suppress(BaseException):
             subprocess.run(
                 ["pkill", "-f", f"vllm.entrypoints.openai.api_server.*--port {PORT}"],
                 capture_output=True,
             )
-        except:
-            pass
 
         # Wait a bit for port to be released
         time.sleep(2)

@@ -109,10 +109,7 @@ class ResponseVerifier:
 
             try:
                 # Use the token string from the API if available, otherwise decode from ID
-                if token_str:
-                    token_str_value = token_str
-                else:
-                    token_str_value = self.tokenizer.decode([token_id_value])
+                token_str_value = token_str or self.tokenizer.decode([token_id_value])
 
                 token_strs.append(token_str_value)
                 token_ids.append(token_id_value)
