@@ -14,11 +14,13 @@ These are standalone scripts designed for simplicity and usability, not traditio
 ## Prerequisites
 
 1. **vLLM installed**: You need vLLM to run the test servers
+
    ```bash
    pip install vllm
    ```
 
 2. **Project installed**: Make sure the project is set up
+
    ```bash
    uv sync
    ```
@@ -45,6 +47,7 @@ python tests-integration/test_success.py --sampling-model "Qwen/Qwen2-1.5B-Instr
 ```
 
 **What it does:**
+
 1. Starts vLLM with the sampling model (default: `Qwen/Qwen2-1.5B-Instruct`)
 2. Runs `logprob-sample` to generate verification data
 3. Runs `logprob-verify` with the verifier model (default: same as sampling model)
@@ -52,6 +55,7 @@ python tests-integration/test_success.py --sampling-model "Qwen/Qwen2-1.5B-Instr
 5. Cleans up the vLLM server
 
 **Expected output:**
+
 ```
 >>> Running logprob-verify
 ✓ Verification PASSED (exit code 0)
@@ -71,6 +75,7 @@ python tests-integration/test_failure.py --sampling-model "Qwen/Qwen2-1.5B-Instr
 ```
 
 **What it does:**
+
 1. Starts vLLM with the sampling model (default: `Qwen/Qwen2-1.5B-Instruct`)
 2. Runs `logprob-sample` to generate verification data
 3. Stops vLLM and starts it with the verifier model (default: `meta-llama/Llama-3.1-8B-Instruct`)
@@ -79,6 +84,7 @@ python tests-integration/test_failure.py --sampling-model "Qwen/Qwen2-1.5B-Instr
 6. Cleans up the vLLM server
 
 **Expected output:**
+
 ```
 >>> Running logprob-verify
 ✓ Verification FAILED as expected (exit code 1)
@@ -92,6 +98,7 @@ python tests-integration/test_failure.py --sampling-model "Qwen/Qwen2-1.5B-Instr
 Both test scripts accept command line arguments for flexibility:
 
 **test_success.py:**
+
 ```bash
 # View all available options
 python tests-integration/test_success.py --help
@@ -102,6 +109,7 @@ python tests-integration/test_success.py --help
 ```
 
 **test_failure.py:**
+
 ```bash
 # View all available options
 python tests-integration/test_failure.py --help
@@ -131,6 +139,7 @@ python tests-integration/test_success.py --sampling-model "meta-llama/Llama-3.1-
 To change prompts, ports, or other settings, edit the constants in the test files:
 
 **test_success.py / test_failure.py:**
+
 ```python
 PORT = 8000  # Change if port is in use
 PROMPT = "Explain quantum computing in simple terms"  # Customize the prompt
