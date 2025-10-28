@@ -69,6 +69,12 @@ from openai import OpenAI
     default=True,
     help="Use streaming API (default: True)",
 )
+@click.option(
+    "--skip-token-ids",
+    is_flag=True,
+    default=False,
+    help="Skip requesting token IDs (for APIs that don't support return_tokens_as_token_ids)",
+)
 def cli(
     endpoint: str,
     model: str,
@@ -80,6 +86,7 @@ def cli(
     max_tokens: int,
     top_logprobs: int,
     stream: bool,
+    skip_token_ids: bool,
 ):
     """
     Generate verification data by querying an LLM API with logprob support.
@@ -144,10 +151,13 @@ def cli(
         "max_tokens": max_tokens,
         "logprobs": True,
         "top_logprobs": top_logprobs,
-        "extra_body": {
-            "return_tokens_as_token_ids": True,
-        },
     }
+
+    # Only add extra_body for vLLM-specific parameters if not skipped
+    if not skip_token_ids:
+        request_data["extra_body"] = {
+            "return_tokens_as_token_ids": True,
+        }
 
     click.echo(f"Querying model: {model}")
     click.echo(f"Messages: {len(messages)} message(s)")
@@ -189,6 +199,9 @@ def cli(
                 "logprobs": collected_logprobs,
                 "chunks": chunks,
             }
+
+            # Store whether logprobs were missing for later check
+            missing_logprobs = not collected_logprobs.get("content")
         else:
             # Non-streaming response
             response = client.chat.completions.create(**request_data, stream=False)
@@ -205,20 +218,17 @@ def cli(
                 "full_response": response_dict,
             }
 
-        # Prepare output data
+            # Store whether logprobs were missing for later check
+            missing_logprobs = logprobs_data is None
+
+        # Prepare output data - save the actual request we sent
         output_data = {
-            "request": {
-                "model": model,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-            },
+            "request": request_data.copy(),  # Save the actual request with all parameters
             "response": response_data,
             "metadata": {
                 "endpoint": endpoint,
                 "timestamp": datetime.utcnow().isoformat(),
                 "stream": stream,
-                "top_logprobs": top_logprobs,
             },
         }
 
@@ -238,9 +248,32 @@ def cli(
 
         click.echo(f"✓ Verification data saved to: {output_path}")
         click.echo(f"  Response length: {len(full_content)} characters")
-        click.echo(
-            f"  Log probs collected: {len(response_data['logprobs'].get('content', []))} tokens"
-        )
+
+        # Safe check for logprobs
+        if response_data['logprobs'] is not None and isinstance(response_data['logprobs'], dict):
+            logprobs_count = len(response_data['logprobs'].get('content', []))
+        else:
+            logprobs_count = 0
+
+        click.echo(f"  Log probs collected: {logprobs_count} tokens")
+
+        # Check if logprobs were missing and fail after saving
+        if missing_logprobs:
+            click.echo("\n" + "="*60, err=True)
+            click.echo("ERROR: API did not return logprobs data.", err=True)
+            click.echo("="*60, err=True)
+            click.echo("\nThis can happen if:", err=True)
+            click.echo("  - The model doesn't support logprobs", err=True)
+            click.echo("  - The API provider doesn't support logprobs", err=True)
+            if stream:
+                click.echo("  - The API provider doesn't support logprobs in streaming mode", err=True)
+                click.echo("  - Try using --no-stream instead", err=True)
+            click.echo("  - The logprobs parameter was not properly forwarded", err=True)
+            click.echo(f"\nEndpoint: {endpoint}", err=True)
+            click.echo(f"Model: {model}", err=True)
+            click.echo(f"\nResponse saved to: {output_path}", err=True)
+            click.echo("Check the 'full_response' field in the JSON for debugging.", err=True)
+            sys.exit(1)
 
     except Exception as e:
         click.echo(f"Error during API call: {e}", err=True)

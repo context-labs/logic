@@ -51,3 +51,5 @@ verification_data_*.json
 
 # Ruff
 .ruff_cache/
+
+.env
