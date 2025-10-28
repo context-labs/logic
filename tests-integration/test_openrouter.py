@@ -9,13 +9,14 @@ This test:
 4. Asserts that verification passes (same_model_probability > 0.7)
 """
 
-import subprocess
-import time
-import json
-import sys
-import os
 import argparse
+import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 # Default Configuration
@@ -62,7 +63,7 @@ def cleanup_old_results():
     if VERIFICATION_DIR.exists():
         for f in VERIFICATION_DIR.glob("verification_data_*.json"):
             f.unlink()
-        print_info(f"Cleaned up old verification results")
+        print_info("Cleaned up old verification results")
 
 
 def get_openrouter_api_key():
@@ -112,8 +113,8 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key):
             print_error(f"stderr: {result.stderr}")
         print_info("This might be an OpenRouter API issue. Try testing the API directly:")
         print_info(f"  curl -X POST {OPENROUTER_ENDPOINT}/chat/completions \\")
-        print_info(f"    -H 'Authorization: Bearer YOUR_KEY' \\")
-        print_info(f"    -H 'Content-Type: application/json' \\")
+        print_info("    -H 'Authorization: Bearer YOUR_KEY' \\")
+        print_info("    -H 'Content-Type: application/json' \\")
         print_info(
             f'    -d \'{{"model":"{openrouter_model}","messages":[{{"role":"user","content":"test"}}],"logprobs":true}}\''
         )
@@ -177,7 +178,7 @@ def start_vllm(model, port):
             import urllib.request
 
             urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
-            print_success(f"vLLM server started successfully")
+            print_success("vLLM server started successfully")
             return process
         except Exception:
             # Check if process has died
@@ -280,7 +281,7 @@ def main():
     local_model = args.local_model
 
     print(f"\n{'=' * 60}")
-    print(f"Integration Test: OpenRouter Verification")
+    print("Integration Test: OpenRouter Verification")
     print(f"{'=' * 60}")
     print_info(f"OpenRouter Model: {openrouter_model}")
     print_info(f"Local Model:      {local_model}")
@@ -347,7 +348,7 @@ def main():
             kill_vllm(vllm_process)
 
         print(f"\n{'=' * 60}")
-        print(f"Test completed")
+        print("Test completed")
         print(f"{'=' * 60}\n")
 
 

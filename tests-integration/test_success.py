@@ -9,13 +9,10 @@ This test:
 4. Asserts that verification passes (same_model_probability > 0.7)
 """
 
-import subprocess
-import time
-import json
-import sys
-import os
-import signal
 import argparse
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 # Default Configuration
@@ -60,7 +57,7 @@ def cleanup_old_results():
     if VERIFICATION_DIR.exists():
         for f in VERIFICATION_DIR.glob("verification_data_*.json"):
             f.unlink()
-        print_info(f"Cleaned up old verification results")
+        print_info("Cleaned up old verification results")
 
 
 def start_vllm(model, port):
@@ -87,7 +84,7 @@ def start_vllm(model, port):
             import urllib.request
 
             urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
-            print_success(f"vLLM server started successfully")
+            print_success("vLLM server started successfully")
             return process
         except Exception:
             if i < max_attempts - 1:
@@ -209,7 +206,7 @@ def main():
     )  # Use sampling model if verifier not specified
 
     print(f"\n{'=' * 60}")
-    print(f"Integration Test: SUCCESSFUL VERIFICATION (Same Model)")
+    print("Integration Test: SUCCESSFUL VERIFICATION (Same Model)")
     print(f"{'=' * 60}")
     print_info(f"Sampling Model:     {sampling_model}")
     print_info(f"Verification Model: {verifier_model}")
@@ -267,7 +264,7 @@ def main():
             kill_vllm(vllm_process)
 
         print(f"\n{'=' * 60}")
-        print(f"Test completed")
+        print("Test completed")
         print(f"{'=' * 60}\n")
 
 
