@@ -2,7 +2,7 @@
 Unit tests for core verification functionality.
 """
 
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 import pytest
@@ -194,3 +194,57 @@ def test_perform_ks_test_correlation_calculation(mock_verifier):
     # Should have very high correlation
     assert result.correlation > 0.99
     assert result.correlation_p_value < 0.01
+
+
+@pytest.mark.asyncio
+async def test_sample_logprobs_roundtrip_compression(mock_verifier):
+    """Ensure verification uses compressed/decompressed logprobs."""
+    verifier = mock_verifier
+    verifier.tokenizer.convert_ids_to_tokens.side_effect = lambda ids: [f"tok{ids[0]}"]
+
+    logprobs = {
+        "content": [
+            {
+                "token": "token_id:101",
+                "token_id": 101,
+                "logprob": -0.123456,
+                "top_logprobs": [
+                    {"token": "token_id:101", "token_id": 101, "logprob": -0.123456},
+                    {"token": "token_id:102", "token_id": 102, "logprob": -0.223456},
+                ],
+            },
+            {
+                "token": "token_id:104",
+                "token_id": 104,
+                "logprob": -0.456789,
+                "top_logprobs": [
+                    {"token": "token_id:104", "token_id": 104, "logprob": -0.456789},
+                    {"token": "token_id:102", "token_id": 102, "logprob": -0.987654},
+                ],
+            },
+        ]
+    }
+
+    request = {"messages": [{"role": "user", "content": "Hi"}]}
+
+    verifier.extract_tokens_from_logprobs = AsyncMock(return_value=(["A", "B"], [101, 104]))
+
+    async def fake_predict(messages, extracted_tokens, extracted_ids, pos):
+        assert pos == 1
+        return [104, 102], [-0.222, -0.5]
+
+    verifier.predict_next_token_logprobs = AsyncMock(side_effect=fake_predict)
+
+    pairs = await verifier.sample_logprobs(
+        request=request,
+        logprobs=logprobs,
+        n_samples=1,
+        min_verifiable_positions=1,
+    )
+
+    assert len(pairs) >= 1
+    target_pair = next((p for p in pairs if p.token_id == 104), None)
+    assert target_pair is not None
+    assert target_pair.token_str == "tok104"
+    assert target_pair.logprob1 == pytest.approx(-0.457, abs=1e-3)
+    assert target_pair.logprob2 == pytest.approx(-0.222, abs=1e-9)

@@ -12,6 +12,7 @@ from openai import AsyncOpenAI
 from scipy import stats
 from transformers import AutoTokenizer
 
+from .logprob_compression import compress_logprobs, decompress_logprobs
 from .utils import (
     InvalidLogprobsError,
     KSTestResult,
@@ -114,6 +115,70 @@ class ResponseVerifier:
                 continue
 
         return token_strs, token_ids
+
+    def _rehydrate_compressed_logprobs(self, logprobs: dict[str, Any]) -> dict[str, Any]:
+        """
+        Compress and immediately decompress logprobs, returning a structure that
+        preserves the original metadata but uses the canonical compressed values.
+        """
+        try:
+            compressed_payload = compress_logprobs(logprobs)
+            decompressed = decompress_logprobs(compressed_payload)
+        except Exception as exc:
+            raise InvalidLogprobsError(f"Failed to compress logprobs: {exc}") from exc
+
+        original_content = logprobs.get("content", [])
+        decompressed_iter = iter(decompressed.get("content", []))
+        merged_content: list[dict[str, Any]] = []
+
+        for original_item in original_content:
+            top_logprobs = original_item.get("top_logprobs") or []
+            if top_logprobs:
+                try:
+                    decompressed_item = next(decompressed_iter)
+                except StopIteration as exc:
+                    raise InvalidLogprobsError(
+                        "Compressed payload missing entries during rehydration"
+                    ) from exc
+
+                decompressed_top = decompressed_item.get("top_logprobs", [])
+                if len(decompressed_top) != len(top_logprobs):
+                    raise InvalidLogprobsError(
+                        "Mismatch between original and decompressed top_logprobs lengths"
+                    )
+
+                merged_top: list[dict[str, Any]] = []
+                for original_top, decompressed_top_item in zip(
+                    top_logprobs, decompressed_top, strict=True
+                ):
+                    token_id = decompressed_top_item["token_id"]
+                    merged_entry: dict[str, Any] = {
+                        "token": original_top.get("token") or f"token_id:{token_id}",
+                        "token_id": token_id,
+                        "logprob": decompressed_top_item["logprob"],
+                    }
+                    if "bytes" in original_top:
+                        merged_entry["bytes"] = original_top["bytes"]
+                    merged_top.append(merged_entry)
+
+                merged_item = dict(original_item)
+                merged_item["token_id"] = decompressed_item["token_id"]
+                merged_item["logprob"] = decompressed_item["logprob"]
+                merged_item["top_logprobs"] = merged_top
+            else:
+                merged_item = dict(original_item)
+
+            merged_content.append(merged_item)
+
+        try:
+            next(decompressed_iter)
+            raise InvalidLogprobsError("Compressed payload has extra entries not in original data")
+        except StopIteration:
+            pass
+
+        merged = dict(logprobs)
+        merged["content"] = merged_content
+        return merged
 
     async def predict_next_token_logprobs(
         self,
@@ -280,6 +345,8 @@ class ResponseVerifier:
         # Validate logprobs data
         if "content" not in logprobs or not logprobs["content"]:
             raise InvalidLogprobsError("Invalid or missing logprobs content")
+
+        logprobs = self._rehydrate_compressed_logprobs(logprobs)
 
         extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(logprobs)
 
