@@ -1,0 +1,189 @@
+# Taskfile for logprob-verifier
+# Requires: go-task (https://taskfile.dev) and uv (https://astral.sh/uv)
+
+version: '3'
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  install:
+    desc: Install package for use (no dev dependencies)
+    cmds:
+      - |
+        echo "==> Installing package (runtime dependencies only)";
+        uv sync;
+        echo "✓ Package installed! Use 'uv run logprob-sample' or 'uv run logprob-verify'";
+
+  install:dev:
+    desc: Install package with dev dependencies (testing, linting)
+    aliases: [setup]
+    cmds:
+      - |
+        echo "==> Installing package with dev dependencies";
+        uv sync --all-extras;
+        echo "✓ Development environment ready!";
+
+  test:
+    desc: Run tests
+    cmds:
+      - |
+        echo "==> Running tests";
+        uv run pytest;
+
+  test:verbose:
+    desc: Run tests with verbose output
+    aliases: [test:v]
+    cmds:
+      - |
+        echo "==> Running tests (verbose)";
+        uv run pytest -v;
+
+  test:coverage:
+    desc: Run tests with coverage report
+    aliases: [test:cov]
+    cmds:
+      - |
+        echo "==> Running tests with coverage";
+        uv run pytest --cov=verifier --cov-report=html --cov-report=term;
+        echo "✓ Coverage report generated in htmlcov/";
+
+  lint:
+    desc: Run linting checks
+    cmds:
+      - |
+        echo "==> Running linting checks";
+        uv run ruff check .;
+
+  lint:fix:
+    desc: Run linting and auto-fix issues
+    cmds:
+      - |
+        echo "==> Running linting with auto-fix";
+        uv run ruff check --fix .;
+
+  format:
+    desc: Format code with Ruff
+    cmds:
+      - |
+        echo "==> Formatting code";
+        uv run ruff format .;
+        echo "✓ Code formatted!";
+
+  format:check:
+    desc: Check code formatting without making changes
+    cmds:
+      - |
+        echo "==> Checking code formatting";
+        uv run ruff format --check .;
+
+  check:
+    desc: Run linting and tests
+    cmds:
+      - |
+        echo "==> Running full checks (lint + test)";
+        task lint;
+        task test;
+        echo "";
+        echo "✓ All checks passed!";
+
+  clean:
+    desc: Clean up generated files
+    cmds:
+      - |
+        echo "==> Cleaning up generated files";
+        rm -rf .pytest_cache;
+        rm -rf .ruff_cache;
+        rm -rf htmlcov;
+        rm -rf .coverage;
+        find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true;
+        find . -type f -name "*.pyc" -delete 2>/dev/null || true;
+        echo "✓ Cleanup complete!";
+
+  update:deps:
+    desc: Update all dependencies to latest versions
+    aliases: [update]
+    cmds:
+      - |
+        echo "==> Updating dependencies";
+        uv lock --upgrade;
+        uv sync --all-extras;
+        echo "✓ Dependencies updated!";
+
+  sample:
+    desc: Run logprob-sample CLI (example with help)
+    cmds:
+      - |
+        uv run logprob-sample --help;
+
+  verify:
+    desc: Run logprob-verify CLI (example with help)
+    cmds:
+      - |
+        uv run logprob-verify --help;
+
+  sample:demo:
+    desc: Demo logprob-sample with local vLLM (requires vLLM running on port 8000)
+    cmds:
+      - |
+        echo "==> Running sample demo";
+        echo "Note: This requires a vLLM server running on http://localhost:8000/v1";
+        uv run logprob-sample \
+          --endpoint http://localhost:8000/v1 \
+          --model meta-llama/Llama-3.2-3B-Instruct \
+          --prompt "Explain quantum computing in one sentence" \
+          --max-tokens 50;
+        echo "✓ Verification data saved!";
+
+  verify:demo:
+    desc: Demo logprob-verify with most recent verification file
+    cmds:
+      - |
+        echo "==> Running verify demo";
+        FILE=$(ls -t verification_data_*.json 2>/dev/null | head -n1);
+        if [ -z "$FILE" ]; then
+          echo "❌ No verification data files found. Run 'task sample:demo' first.";
+          exit 1;
+        fi;
+        echo "Verifying: $FILE";
+        uv run logprob-verify \
+          -f "$FILE" \
+          --verifier-endpoint http://localhost:8000/v1 \
+          --verifier-model meta-llama/Llama-3.2-3B-Instruct \
+          --n-samples 10;
+
+  demo:
+    desc: Run full demo workflow (sample + verify)
+    cmds:
+      - |
+        echo "==> Running full demo workflow";
+        echo "";
+        task sample:demo;
+        echo "";
+        task verify:demo;
+        echo "";
+        echo "✓ Demo complete!";
+
+  ci:
+    desc: Run CI checks (format check + lint + test)
+    cmds:
+      - |
+        echo "==> Running CI checks";
+        task format:check;
+        task lint;
+        task test;
+        echo "";
+        echo "✓ All CI checks passed!";
+
+  dev:setup:
+    desc: Complete development setup (install deps + run checks)
+    cmds:
+      - |
+        echo "==> Setting up development environment";
+        task install:dev;
+        echo "";
+        task check;
+        echo "";
+        echo "✓ Development environment ready!";
