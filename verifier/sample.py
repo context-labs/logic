@@ -144,6 +144,9 @@ def cli(
         "max_tokens": max_tokens,
         "logprobs": True,
         "top_logprobs": top_logprobs,
+        "extra_body": {
+            "return_tokens_as_token_ids": True,
+        },
     }
 
     click.echo(f"Querying model: {model}")
@@ -222,9 +225,12 @@ def cli(
         # Determine output file
         if not output:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output = f"verification_data_{timestamp}.json"
+            output = f".verification_results/verification_data_{timestamp}.json"
 
         output_path = Path(output)
+
+        # Create parent directory if it doesn't exist
+        output_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Save to file
         with open(output_path, "w") as f:

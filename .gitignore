@@ -41,6 +41,7 @@ htmlcov/
 .tox/
 
 # Verification data
+.verification_results/
 verification_data_*.json
 *.json
 !examples/*.json

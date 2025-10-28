@@ -48,21 +48,17 @@ task clean          # Clean up generated files
 
 ```bash
 # Start vLLM server
-python -m vllm.entrypoints.openai.api_server \
-  --model meta-llama/Llama-3.2-3B-Instruct \
-  --port 8000
+python -m vllm.entrypoints.openai.api_server --model Qwen/Qwen2-1.5B-Instruct --port 8000
 
 # Generate verification data
-uv run logprob-sample \
-  --endpoint http://localhost:8000/v1 \
-  --model meta-llama/Llama-3.2-3B-Instruct \
-  --prompt "Explain quantum computing"
+uv run logprob-sample --endpoint http://localhost:8000/v1 --model Qwen/Qwen2-1.5B-Instruct --prompt "Explain quantum computing"
 
-# Verify the response
-uv run logprob-verify \
-  -f verification_data_*.json \
-  --verifier-endpoint http://localhost:8000/v1 \
-  --verifier-model meta-llama/Llama-3.2-3B-Instruct
+# Verify the response (should pass)
+uv run logprob-verify -f .verification_results/verification_data_*.json --verifier-endpoint http://localhost:8000/v1 --verifier-model Qwen/Qwen2-1.5B-Instruct
+
+# Verify the response (should fail)
+python -m vllm.entrypoints.openai.api_server --model Qwen/Qwen2.5-3B-Instruct --port 8000
+uv run logprob-verify -f .verification_results/verification_data_*.json --verifier-endpoint http://localhost:8000/v1 --verifier-model Qwen/Qwen2.5-3B-Instruct
 ```
 
 ## Troubleshooting

@@ -80,20 +80,33 @@ class ResponseVerifier:
             return token_strs, token_ids
 
         for item in logprobs["content"]:
+            token_id_value = None
+
+            # Try to get token_id as integer field
             if "token_id" in item and isinstance(item["token_id"], int):
                 token_id_value = item["token_id"]
-
-                # Skip unknown tokens
-                if token_id_value == getattr(self.tokenizer, "unk_token_id", None):
-                    continue
-
+            # Try to extract from token string (format: "token_id:12345")
+            elif "token" in item and isinstance(item["token"], str):
                 try:
-                    token_str_value = self.tokenizer.decode([token_id_value])
-                    token_strs.append(token_str_value)
-                    token_ids.append(token_id_value)
-                except Exception as e:
-                    logger.error(f"Error converting token ID {token_id_value} to string: {e}")
+                    token_id_value = extract_token_id(item["token"])
+                except (ValueError, Exception):
+                    logger.debug(f"Could not extract token_id from: {item.get('token')}")
                     continue
+
+            if token_id_value is None:
+                continue
+
+            # Skip unknown tokens
+            if token_id_value == getattr(self.tokenizer, "unk_token_id", None):
+                continue
+
+            try:
+                token_str_value = self.tokenizer.decode([token_id_value])
+                token_strs.append(token_str_value)
+                token_ids.append(token_id_value)
+            except Exception as e:
+                logger.error(f"Error converting token ID {token_id_value} to string: {e}")
+                continue
 
         return token_strs, token_ids
 
@@ -267,9 +280,16 @@ class ResponseVerifier:
         logger.info(f"Number of tokens: {len(logprobs['content'])}")
 
         if len(extracted_tokens) < 2:
-            raise ValueError(
-                f"Response too short for verification: only {len(extracted_tokens)} tokens"
+            error_msg = (
+                f"Response too short for verification: only {len(extracted_tokens)} tokens extracted. "
             )
+            if len(extracted_tokens) == 0 and len(logprobs.get("content", [])) > 0:
+                error_msg += (
+                    "The verification data appears to be missing token IDs. "
+                    "Please regenerate the verification data using the latest version of logprob-sample, "
+                    "which includes the 'return_tokens_as_token_ids' parameter."
+                )
+            raise ValueError(error_msg)
 
         # Set default minimum verifiable positions
         if min_verifiable_positions is None:
@@ -364,11 +384,27 @@ class ResponseVerifier:
 
             top_logprobs_at_pos = get_nested(logprobs, ["content", pos, "top_logprobs"], [])
             for top_logprob in top_logprobs_at_pos:
-                top_logprob_token_id = top_logprob.get("token_id")
+                top_logprob_token_id = None
+
+                # Try to get token_id as integer field
+                if "token_id" in top_logprob and isinstance(top_logprob["token_id"], int):
+                    top_logprob_token_id = top_logprob["token_id"]
+                # Try to extract from token string (format: "token_id:12345")
+                elif "token" in top_logprob and isinstance(top_logprob["token"], str):
+                    try:
+                        top_logprob_token_id = extract_token_id(top_logprob["token"])
+                    except (ValueError, Exception):
+                        logger.debug(
+                            f"Could not extract token_id from: {top_logprob.get('token')}"
+                        )
+                        continue
+
                 top_logprob_logprob = top_logprob["logprob"]
 
-                if not isinstance(top_logprob_token_id, int) or top_logprob_token_id == getattr(
-                    self.tokenizer, "unk_token_id", None
+                if (
+                    top_logprob_token_id is None
+                    or not isinstance(top_logprob_token_id, int)
+                    or top_logprob_token_id == getattr(self.tokenizer, "unk_token_id", None)
                 ):
                     continue
 
