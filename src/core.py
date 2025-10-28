@@ -152,7 +152,8 @@ class ResponseVerifier:
         logger.debug(f"Context: {''.join(assistant_message_tokens)[-50:]}")
 
         # Create assistant message with context up to position
-        text_so_far = "".join(assistant_message_tokens)
+        # Decode token IDs to get the actual text, in case tokens are in "token_id:123" format
+        text_so_far = self.tokenizer.decode(assistant_message_token_ids, skip_special_tokens=False)
         assistant_message_object = {"role": "assistant", "content": text_so_far}
         messages.append(assistant_message_object)
 

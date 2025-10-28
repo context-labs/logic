@@ -23,7 +23,7 @@ When an LLM generates a response, it produces log probabilities for each token. 
 - [uv](https://github.com/astral-sh/uv) package manager (recommended)
 - [Task](https://taskfile.dev) task runner (optional, for development)
 
-### For Users (Just Using the Tools)
+### Setup
 
 ```bash
 # Clone and install
@@ -75,21 +75,6 @@ uv run logprob-verify \
   --verifier-model Qwen/Qwen2-1.5B-Instruct
 ```
 
-**Expected output:**
-
-```
-=== Verification Results ===
-
-Verdict: ✓ PASS
-The responses are very likely from the same model.
-
-Statistical Metrics:
-  Same Model Probability: 0.9543
-  KS Test p-value:        0.8234
-  KS Statistic:           0.1245
-  Correlation:            0.9812
-```
-
 ### Testing Spoofing Detection
 
 ```bash
@@ -111,16 +96,6 @@ uv run logprob-verify \
   --verifier-model meta-llama/Llama-3.1-8B-Instruct
 ```
 
-**Expected output:**
-
-```
-Verdict: ✗ FAIL
-The responses are very likely from different models.
-
-Statistical Metrics:
-  Same Model Probability: 0.0234
-```
-
 ## How It Works
 
 1. **Sampling**: The tool randomly samples N positions from the response
@@ -136,25 +111,6 @@ The Kolmogorov-Smirnov (KS) test is a non-parametric statistical test that compa
 - **High p-value (>0.5)**: Distributions are similar → same model
 - **Low p-value (<0.05)**: Distributions are different → different models
 - **Correlation**: Measures how similarly the models rank token probabilities
-
-## Advanced Usage
-
-### Using External APIs (OpenRouter, OpenAI, etc.)
-
-```bash
-# Sample from OpenRouter
-uv run logprob-sample \
-  --endpoint https://openrouter.ai/api/v1 \
-  --model meta-llama/llama-3.2-3b-instruct \
-  --api-key $OPENROUTER_API_KEY \
-  --prompt "Write a haiku about coding"
-
-# Verify against local vLLM
-uv run logprob-verify \
-  -f .verification_results/verification_data_*.json \
-  --verifier-endpoint http://localhost:8000/v1 \
-  --verifier-model meta-llama/Llama-3.2-3B-Instruct
-```
 
 ### Higher Confidence Verification
 
