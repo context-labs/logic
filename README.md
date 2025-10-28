@@ -2,6 +2,8 @@
 
 A tool for verifying LLM responses by comparing log probability distributions using statistical analysis. This package helps detect model spoofing and ensures that responses actually come from the claimed model.
 
+> Note: To run the verifier end-to-end you need a machine with GPUs that can run vLLM.
+
 ## Overview
 
 When an LLM generates a response, it produces log probabilities for each token. These probabilities form a characteristic distribution unique to each model. By comparing the original log probabilities with fresh samples from a verification model, we can statistically determine if the responses came from the same model.
@@ -30,6 +32,9 @@ When an LLM generates a response, it produces log probabilities for each token. 
 git clone https://github.com/context-labs/logic
 cd logic
 
+# Install VLLM
+pip install vllm
+
 # Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
@@ -47,35 +52,38 @@ uv run logprob-verify --help
 
 ## Quick Start
 
+Run a full end-to-end test flow with successful and unsuccessful test cases:
+
+```bash
+tash test:integration
+```
+
 ### Setup a Local vLLM Server
 
 ```bash
-# Install vLLM
-pip install vllm
-
 # Start server with a small model
 python -m vllm.entrypoints.openai.api_server \
   --model Qwen/Qwen2-1.5B-Instruct \
   --port 8000
 ```
 
-### Example Workflow
+### Successful Verification
 
 ```bash
-# 1. Generate verification data
+# Generate verification data
 uv run logprob-sample \
   --endpoint http://localhost:8000/v1 \
   --model Qwen/Qwen2-1.5B-Instruct \
   --prompt "Explain quantum computing in simple terms"
 
-# 2. Verify the response (should pass with same model)
+# Verify the response (should pass with same model)
 uv run logprob-verify \
   -f .verification_results/verification_data_*.json \
   --verifier-endpoint http://localhost:8000/v1 \
   --verifier-model Qwen/Qwen2-1.5B-Instruct
 ```
 
-### Testing Spoofing Detection
+### Failed Verification
 
 ```bash
 # Generate data with one model
@@ -145,23 +153,16 @@ This is the main metric to look at:
 - **Correlation**: How similarly models rank tokens (1 = perfect agreement)
 - **Mean Difference**: Average difference in log probabilities
 
-### Exit Codes
-
-- `0`: Passed (probability > 0.7)
-- `1`: Failed (probability < 0.3)
-- `2`: Uncertain (probability 0.3-0.7)
-
 ## Development
 
 ```bash
-task test                # Run tests
-task test:v              # Verbose output
-task test:cov            # With coverage report
-task lint                # Check code quality
-task lint:fix             # Auto-fix linting issues
-task format              # Format code
-task clean               # Clean generated files
-task update              # Update dependencies
+task test                     # Run tests
+task test:integration         # Run integration tests
+task lint                     # Check code quality
+task lint:fix                  # Auto-fix linting issues
+task format                   # Format code
+task clean                    # Clean generated files
+task update:deps              # Update dependencies
 ```
 
 Run `task --list` to see all available commands.
@@ -169,13 +170,6 @@ Run `task --list` to see all available commands.
 ### Integration Tests
 
 End-to-end tests that start actual vLLM servers and verify the complete workflow.
-
-**Prerequisites:**
-
-```bash
-pip install vllm         # Install vLLM
-uv sync                  # Install project
-```
 
 **Test 1: Successful Verification (Same Model)**
 
