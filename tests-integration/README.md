@@ -25,7 +25,7 @@ These are standalone scripts designed for simplicity and usability, not traditio
 
 3. **Models downloaded**: The tests will download models on first run if needed
    - Default success test: `Qwen/Qwen2-1.5B-Instruct` (~3GB)
-   - Default failure test: `Qwen/Qwen2-1.5B-Instruct` and `Qwen/Qwen2.5-3B-Instruct` (~6GB total)
+   - Default failure test: `Qwen/Qwen2-1.5B-Instruct` and `meta-llama/Llama-3.1-8B-Instruct` (~19GB total)
 
 ## Running Tests
 
@@ -34,13 +34,20 @@ These are standalone scripts designed for simplicity and usability, not traditio
 This test verifies that using the same model for sampling and verification passes:
 
 ```bash
+# Run with default model (Qwen/Qwen2-1.5B-Instruct)
 python tests-integration/test_success.py
+
+# Run with a custom model
+python tests-integration/test_success.py --sampling-model "Qwen/Qwen2.5-3B-Instruct"
+
+# Run with different sampling and verifier models (will likely fail!)
+python tests-integration/test_success.py --sampling-model "Qwen/Qwen2-1.5B-Instruct" --verifier-model "meta-llama/Llama-3.1-8B-Instruct"
 ```
 
 **What it does:**
-1. Starts vLLM with `Qwen/Qwen2-1.5B-Instruct`
+1. Starts vLLM with the sampling model (default: `Qwen/Qwen2-1.5B-Instruct`)
 2. Runs `logprob-sample` to generate verification data
-3. Runs `logprob-verify` with the same model
+3. Runs `logprob-verify` with the verifier model (default: same as sampling model)
 4. Asserts verification passes (exit code 0)
 5. Cleans up the vLLM server
 
@@ -56,13 +63,17 @@ python tests-integration/test_success.py
 This test verifies that using different models for sampling and verification fails:
 
 ```bash
+# Run with default models (Qwen2-1.5B for sampling, Llama-3.1-8B for verification)
 python tests-integration/test_failure.py
+
+# Run with custom models
+python tests-integration/test_failure.py --sampling-model "Qwen/Qwen2-1.5B-Instruct" --verifier-model "Qwen/Qwen2.5-3B-Instruct"
 ```
 
 **What it does:**
-1. Starts vLLM with `Qwen/Qwen2-1.5B-Instruct`
+1. Starts vLLM with the sampling model (default: `Qwen/Qwen2-1.5B-Instruct`)
 2. Runs `logprob-sample` to generate verification data
-3. Stops vLLM and starts it with `Qwen/Qwen2.5-3B-Instruct`
+3. Stops vLLM and starts it with the verifier model (default: `meta-llama/Llama-3.1-8B-Instruct`)
 4. Runs `logprob-verify` with the different model
 5. Asserts verification fails (exit code 1)
 6. Cleans up the vLLM server
@@ -76,41 +87,53 @@ python tests-integration/test_failure.py
 
 ## Configuration
 
-### Changing Models
+### Command Line Arguments
 
-Edit the configuration at the top of each test file:
+Both test scripts accept command line arguments for flexibility:
 
 **test_success.py:**
-```python
-# Configuration
-MODEL = "Qwen/Qwen2-1.5B-Instruct"  # Change this to test with different models
-PORT = 8000
-PROMPT = "Explain quantum computing in simple terms"
+```bash
+# View all available options
+python tests-integration/test_success.py --help
+
+# Options:
+#   --sampling-model MODEL    Model to use for sampling (default: Qwen/Qwen2-1.5B-Instruct)
+#   --verifier-model MODEL    Model to use for verification (default: same as sampling model)
 ```
 
 **test_failure.py:**
-```python
-# Configuration - EASILY CONFIGURABLE
-SAMPLING_MODEL = "Qwen/Qwen2-1.5B-Instruct"      # Model for sampling
-VERIFIER_MODEL = "Qwen/Qwen2.5-3B-Instruct"      # Different model for verification
-PORT = 8000
-PROMPT = "Explain quantum computing in simple terms"
+```bash
+# View all available options
+python tests-integration/test_failure.py --help
+
+# Options:
+#   --sampling-model MODEL    Model to use for sampling (default: Qwen/Qwen2-1.5B-Instruct)
+#   --verifier-model MODEL    Model to use for verification (default: meta-llama/Llama-3.1-8B-Instruct)
 ```
 
-### Using Different Prompts
+### Examples with Different Models
 
-Change the `PROMPT` variable in either test file:
+```bash
+# Test with a different model size
+python tests-integration/test_success.py --sampling-model "Qwen/Qwen2.5-7B-Instruct"
 
-```python
-PROMPT = "Write a haiku about programming"
+# Test with two specific models
+python tests-integration/test_failure.py \
+  --sampling-model "Qwen/Qwen2-0.5B-Instruct" \
+  --verifier-model "Qwen/Qwen2-1.5B-Instruct"
+
+# Test with Llama models
+python tests-integration/test_success.py --sampling-model "meta-llama/Llama-3.1-8B-Instruct"
 ```
 
-### Using Different Ports
+### Editing Other Configuration
 
-If port 8000 is in use, change the `PORT` variable:
+To change prompts, ports, or other settings, edit the constants in the test files:
 
+**test_success.py / test_failure.py:**
 ```python
-PORT = 8001
+PORT = 8000  # Change if port is in use
+PROMPT = "Explain quantum computing in simple terms"  # Customize the prompt
 ```
 
 ## Troubleshooting

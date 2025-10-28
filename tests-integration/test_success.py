@@ -15,10 +15,11 @@ import json
 import sys
 import os
 import signal
+import argparse
 from pathlib import Path
 
-# Configuration
-MODEL = "Qwen/Qwen2-1.5B-Instruct"
+# Default Configuration
+DEFAULT_MODEL = "Qwen/Qwen2-1.5B-Instruct"
 PORT = 8000
 PROMPT = "Explain quantum computing in simple terms"
 ENDPOINT = f"http://localhost:{PORT}/v1"
@@ -170,11 +171,36 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
     return result
 
 
+def parse_args():
+    """Parse command line arguments."""
+    parser = argparse.ArgumentParser(
+        description="Integration test for successful verification (same model)"
+    )
+    parser.add_argument(
+        "--sampling-model",
+        default=DEFAULT_MODEL,
+        help=f"Model to use for sampling (default: {DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--verifier-model",
+        default=None,
+        help="Model to use for verification (default: same as sampling model)"
+    )
+    return parser.parse_args()
+
+
 def main():
     """Main test function."""
+    args = parse_args()
+    
+    sampling_model = args.sampling_model
+    verifier_model = args.verifier_model or sampling_model  # Use sampling model if verifier not specified
+    
     print(f"\n{'='*60}")
     print(f"Integration Test: SUCCESSFUL VERIFICATION (Same Model)")
     print(f"{'='*60}")
+    print_info(f"Sampling Model:     {sampling_model}")
+    print_info(f"Verification Model: {verifier_model}")
 
     vllm_process = None
 
@@ -183,19 +209,19 @@ def main():
         cleanup_old_results()
 
         # Start vLLM server
-        vllm_process = start_vllm(MODEL, PORT)
+        vllm_process = start_vllm(sampling_model, PORT)
         if not vllm_process:
             print_error("Failed to start vLLM server")
             return 1
 
         # Run logprob-sample
-        verification_file = run_logprob_sample(ENDPOINT, MODEL, PROMPT)
+        verification_file = run_logprob_sample(ENDPOINT, sampling_model, PROMPT)
         if not verification_file:
             print_error("Failed to generate verification data")
             return 1
 
         # Run logprob-verify
-        result = run_logprob_verify(verification_file, ENDPOINT, MODEL)
+        result = run_logprob_verify(verification_file, ENDPOINT, verifier_model)
 
         # Parse the verification file to get the results
         print_step("Checking verification results")

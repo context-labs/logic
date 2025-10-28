@@ -16,12 +16,12 @@ import json
 import sys
 import os
 import signal
+import argparse
 from pathlib import Path
 
-# Model Configuration
-SAMPLING_MODEL = "Qwen/Qwen2-1.5B-Instruct"
-# VERIFIER_MODEL = "Qwen/Qwen2.5-3B-Instruct"
-VERIFIER_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+# Default Model Configuration
+DEFAULT_SAMPLING_MODEL = "Qwen/Qwen2-1.5B-Instruct"
+DEFAULT_VERIFIER_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 PORT = 8000
 PROMPT = "Explain quantum computing in simple terms"
 ENDPOINT = f"http://localhost:{PORT}/v1"
@@ -183,13 +183,36 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
     return result
 
 
+def parse_args():
+    """Parse command line arguments."""
+    parser = argparse.ArgumentParser(
+        description="Integration test for failed verification (different models)"
+    )
+    parser.add_argument(
+        "--sampling-model",
+        default=DEFAULT_SAMPLING_MODEL,
+        help=f"Model to use for sampling (default: {DEFAULT_SAMPLING_MODEL})"
+    )
+    parser.add_argument(
+        "--verifier-model",
+        default=DEFAULT_VERIFIER_MODEL,
+        help=f"Model to use for verification (default: {DEFAULT_VERIFIER_MODEL})"
+    )
+    return parser.parse_args()
+
+
 def main():
     """Main test function."""
+    args = parse_args()
+    
+    sampling_model = args.sampling_model
+    verifier_model = args.verifier_model
+    
     print(f"\n{'='*60}")
     print(f"Integration Test: FAILED VERIFICATION (Different Models)")
     print(f"{'='*60}")
-    print_info(f"Sampling Model:    {SAMPLING_MODEL}")
-    print_info(f"Verification Model: {VERIFIER_MODEL}")
+    print_info(f"Sampling Model:     {sampling_model}")
+    print_info(f"Verification Model: {verifier_model}")
 
     vllm_process = None
 
@@ -198,13 +221,13 @@ def main():
         cleanup_old_results()
 
         # Start vLLM server with sampling model
-        vllm_process = start_vllm(SAMPLING_MODEL, PORT)
+        vllm_process = start_vllm(sampling_model, PORT)
         if not vllm_process:
             print_error("Failed to start vLLM server")
             return 1
 
         # Run logprob-sample with first model
-        verification_file = run_logprob_sample(ENDPOINT, SAMPLING_MODEL, PROMPT)
+        verification_file = run_logprob_sample(ENDPOINT, sampling_model, PROMPT)
         if not verification_file:
             print_error("Failed to generate verification data")
             return 1
@@ -214,13 +237,13 @@ def main():
         vllm_process = None
 
         # Start vLLM server with verification model (different model)
-        vllm_process = start_vllm(VERIFIER_MODEL, PORT)
+        vllm_process = start_vllm(verifier_model, PORT)
         if not vllm_process:
             print_error("Failed to start vLLM server with verifier model")
             return 1
 
         # Run logprob-verify with second model
-        result = run_logprob_verify(verification_file, ENDPOINT, VERIFIER_MODEL)
+        result = run_logprob_verify(verification_file, ENDPOINT, verifier_model)
 
         # Parse the verification result
         print_step("Checking verification results")
@@ -238,8 +261,8 @@ def main():
         else:
             print_error(f"Verification PASSED (exit code {result.returncode})")
             print_error("Expected: FAIL (different models should NOT verify)")
-            print_error(f"Sampling model: {SAMPLING_MODEL}")
-            print_error(f"Verifier model: {VERIFIER_MODEL}")
+            print_error(f"Sampling model: {sampling_model}")
+            print_error(f"Verifier model: {verifier_model}")
             return 1
 
     except Exception as e:
