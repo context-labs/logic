@@ -63,13 +63,14 @@ class ResponseVerifier:
         )
 
     async def extract_tokens_from_logprobs(
-        self, logprobs: dict[str, Any]
+        self, logprobs: dict[str, Any], text_only_fallback: bool = False
     ) -> tuple[list[str], list[int]]:
         """
         Extract token strings and IDs from logprobs content.
 
         Args:
             logprobs: Logprobs data in OpenAI format with content array
+            text_only_fallback: If True, extract token strings even without token IDs
 
         Returns:
             Tuple of (token_strings, token_ids)
@@ -93,23 +94,32 @@ class ResponseVerifier:
                     token_id_value = extract_token_id(token_str)
                 except (ValueError, Exception):
                     logger.debug(f"Could not extract token_id from: {token_str}")
-                    continue
+                    if not text_only_fallback:
+                        continue
 
-            if token_id_value is None:
+            # In text-only fallback mode, allow tokens without IDs
+            if token_id_value is None and not text_only_fallback:
                 logger.debug(f"Skipping token with no ID: {token_str}")
                 continue
 
-            # Skip unknown tokens
-            if token_id_value == getattr(self.tokenizer, "unk_token_id", None):
+            # Skip unknown tokens (only when we have token IDs)
+            if token_id_value is not None and token_id_value == getattr(
+                self.tokenizer, "unk_token_id", None
+            ):
                 logger.debug(f"Skipping unknown token ID: {token_id_value}")
                 continue
 
             try:
                 # Use the token string from the API if available, otherwise decode from ID
-                token_str_value = token_str or self.tokenizer.decode([token_id_value])
+                if token_id_value is not None:
+                    token_str_value = token_str or self.tokenizer.decode([token_id_value])
+                else:
+                    # Text-only fallback: use the token string as-is
+                    token_str_value = token_str
 
                 token_strs.append(token_str_value)
-                token_ids.append(token_id_value)
+                # Use -1 as sentinel value for missing token IDs in text-only mode
+                token_ids.append(token_id_value if token_id_value is not None else -1)
             except Exception as e:
                 logger.error(f"Error processing token ID {token_id_value}: {e}")
                 continue
@@ -186,7 +196,8 @@ class ResponseVerifier:
         extracted_tokens: list[str],
         extracted_token_ids: list[int],
         position: int,
-    ) -> tuple[list[int], list[float]]:
+        use_text_matching: bool = False,
+    ) -> tuple[list[int], list[float], list[str]]:
         """
         Predict the logprobs for the next token at a given position.
 
@@ -195,9 +206,10 @@ class ResponseVerifier:
             extracted_tokens: Previously extracted token strings
             extracted_token_ids: Previously extracted token IDs
             position: Position to predict at
+            use_text_matching: If True, return token strings for text-based matching
 
         Returns:
-            Tuple of (token_ids, logprobs) for top predictions
+            Tuple of (token_ids, logprobs, token_strings) for top predictions
         """
         messages = messages.copy()
 
@@ -217,8 +229,12 @@ class ResponseVerifier:
         logger.debug(f"Context: {''.join(assistant_message_tokens)[-50:]}")
 
         # Create assistant message with context up to position
-        # Decode token IDs to get the actual text, in case tokens are in "token_id:123" format
-        text_so_far = self.tokenizer.decode(assistant_message_token_ids, skip_special_tokens=False)
+        if use_text_matching or -1 in assistant_message_token_ids:
+            # Text-based matching: use raw token strings
+            text_so_far = "".join(assistant_message_tokens)
+        else:
+            # Token ID-based: decode token IDs to get the actual text
+            text_so_far = self.tokenizer.decode(assistant_message_token_ids, skip_special_tokens=False)
         assistant_message_object = {"role": "assistant", "content": text_so_far}
         messages.append(assistant_message_object)
 
@@ -257,7 +273,7 @@ class ResponseVerifier:
 
             if not first_chunk:
                 logger.warning("No first chunk found")
-                return [], []
+                return [], [], []
 
             chunk_dict = first_chunk.model_dump()
 
@@ -276,22 +292,31 @@ class ResponseVerifier:
                 token_str = top_item["token"]
                 logprob_for_token = top_item["logprob"]
 
-                # Extract token ID
+                # Extract token ID (may fail in text-only mode)
+                token_id = None
                 try:
                     if isinstance(top_item.get("token_id"), int):
                         token_id = int(top_item["token_id"])
                     else:
                         token_id = extract_token_id(token_str)
                 except Exception as e:
-                    logger.warning(f"Failed to extract token_id: {e}")
-                    continue
+                    if not use_text_matching:
+                        logger.warning(f"Failed to extract token_id: {e}")
+                        continue
+                    # In text matching mode, we can proceed without token IDs
+                    token_id = -1
 
-                token_str = self.tokenizer.convert_ids_to_tokens([token_id])[0]
+                if token_id != -1:
+                    # Try to normalize token string using tokenizer
+                    try:  # noqa: SIM105
+                        token_str = self.tokenizer.convert_ids_to_tokens([token_id])[0]
+                    except Exception:
+                        pass  # Use the original token string if conversion fails
 
-                # Skip invalid tokens
-                if not isinstance(token_id, int) or token_id == self.tokenizer.unk_token_id:
-                    logger.warning(f"Token ID {token_id} is invalid")
-                    continue
+                    # Skip invalid tokens in token ID mode
+                    if not isinstance(token_id, int) or token_id == self.tokenizer.unk_token_id:
+                        logger.warning(f"Token ID {token_id} is invalid")
+                        continue
 
                 token_ids.append(token_id)
                 token_strs.append(token_str)
@@ -301,8 +326,14 @@ class ResponseVerifier:
             logger.debug(f"Generated token IDs: {token_ids[:5]}...")
 
             # Check if target token is in predictions
-            target_found = target_token_id in token_ids
-            target_idx = token_ids.index(target_token_id) if target_found else -1
+            if use_text_matching or target_token_id == -1:
+                # Text-based matching
+                target_found = target_token in token_strs
+                target_idx = token_strs.index(target_token) if target_found else -1
+            else:
+                # Token ID-based matching
+                target_found = target_token_id in token_ids
+                target_idx = token_ids.index(target_token_id) if target_found else -1
 
             if not target_found:
                 logger.warning(
@@ -312,11 +343,11 @@ class ResponseVerifier:
             elif target_idx > 10:
                 logger.debug(f"Target token found at rank {target_idx + 1} at position {position}")
 
-            return token_ids, logprobs
+            return token_ids, logprobs, token_strs
 
         except Exception as e:
             logger.error(f"Error getting logprobs: {e}")
-            return [], []
+            return [], [], []
 
     async def sample_logprobs(
         self,
@@ -348,19 +379,34 @@ class ResponseVerifier:
 
         logprobs = self._rehydrate_compressed_logprobs(logprobs)
 
-        extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(logprobs)
+        # First try to extract with token IDs
+        extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(
+            logprobs, text_only_fallback=False
+        )
+
+        # Check if we need text-only fallback
+        use_text_matching = False
+        if len(extracted_tokens) < 2 and len(logprobs.get("content", [])) > 0:
+            logger.warning(
+                "Token IDs not available in verification data. Falling back to text-based matching."
+            )
+            # Retry with text-only fallback
+            extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(
+                logprobs, text_only_fallback=True
+            )
+            use_text_matching = True
 
         logger.info(f"Number of tokens: {len(logprobs['content'])}")
+        logger.info(f"Using text-based matching: {use_text_matching}")
 
         if len(extracted_tokens) < 2:
             error_msg = f"Response too short for verification: only {len(extracted_tokens)} tokens extracted. "
             if len(extracted_tokens) == 0 and len(logprobs.get("content", [])) > 0:
                 error_msg += (
-                    "The verification data appears to be missing token IDs, and token ID inference failed. "
-                    "This can happen if: (1) The API doesn't support token IDs, (2) The token strings cannot be "
-                    "reliably converted to token IDs, or (3) The tokenizer doesn't match the model. "
-                    "Try using an API that supports the 'return_tokens_as_token_ids' parameter, or ensure the "
-                    "tokenizer exactly matches the model being verified."
+                    "The verification data appears to be missing token information. "
+                    "This can happen if: (1) The API doesn't return token strings or IDs, "
+                    "(2) The token data is malformed, or (3) All tokens were filtered out. "
+                    "Please ensure the verification data contains valid token information."
                 )
             raise ValueError(error_msg)
 
@@ -428,7 +474,7 @@ class ResponseVerifier:
         async def throttled_predict(pos):
             async with semaphore:
                 return await self.predict_next_token_logprobs(
-                    request_messages, extracted_tokens, extracted_token_ids, pos
+                    request_messages, extracted_tokens, extracted_token_ids, pos, use_text_matching
                 )
 
         # Fetch fresh logprobs with throttling
@@ -484,52 +530,108 @@ class ResponseVerifier:
                 original_logprobs.append(top_logprob_logprob)
 
             # Get fresh logprobs from model
-            fresh_token_ids, fresh_logprobs = fresh_predictions.get(pos, ([], []))
+            fresh_token_ids, fresh_logprobs, fresh_token_strs = fresh_predictions.get(
+                pos, ([], [], [])
+            )
 
-            if not fresh_token_ids or not fresh_logprobs:
+            if not fresh_logprobs:
                 logger.warning(f"Failed to get fresh logprobs at position {pos}")
                 continue
 
-            # Align token IDs between original and fresh
-            original_map = dict(zip(original_token_ids, original_logprobs, strict=False))
-            fresh_map = dict(zip(fresh_token_ids, fresh_logprobs, strict=False))
+            if use_text_matching:
+                # Text-based matching: match by token strings
+                original_token_strs = []
+                original_token_ids_for_strs = []
+                original_logprobs_for_strs = []
 
-            # Find common token IDs
-            common_token_ids = set(original_token_ids) & set(fresh_token_ids)
+                for top_logprob in top_logprobs_at_pos:
+                    token_str = top_logprob.get("token", "")
+                    if token_str:
+                        original_token_strs.append(token_str)
+                        # Use -1 as sentinel for missing token ID
+                        original_token_ids_for_strs.append(-1)
+                        original_logprobs_for_strs.append(top_logprob["logprob"])
 
-            # Log if overlap is low
-            if len(common_token_ids) < 15:
-                problematic_positions.append((pos, len(common_token_ids)))
-                logger.warning(
-                    f"Low token overlap at position {pos}: "
-                    f"{len(common_token_ids)}/{len(original_token_ids)} tokens"
-                )
+                # Align by token strings
+                original_map = dict(zip(original_token_strs, original_logprobs_for_strs, strict=False))
+                fresh_map = dict(zip(fresh_token_strs, fresh_logprobs, strict=False))
 
-            # Create pairs for common tokens (limit to top 10)
-            for token_id in list(common_token_ids)[:10]:
-                token_str = self.tokenizer.convert_ids_to_tokens([token_id])[0]
+                # Find common token strings
+                common_tokens = set(original_token_strs) & set(fresh_token_strs)
 
-                # Build compact context string
-                context_text = "".join(extracted_tokens[:pos])[-50:]
+                # Log if overlap is low
+                if len(common_tokens) < 15:
+                    problematic_positions.append((pos, len(common_tokens)))
+                    logger.warning(
+                        f"Low token overlap at position {pos}: "
+                        f"{len(common_tokens)}/{len(original_token_strs)} tokens"
+                    )
 
-                pair = LogProbPair(
-                    position=pos,
-                    token_id=token_id,
-                    token_str=token_str,
-                    logprob1=original_map[token_id],
-                    logprob2=fresh_map[token_id],
-                    context=context_text,
-                )
+                # Create pairs for common tokens (limit to top 10)
+                for token_str in list(common_tokens)[:10]:
+                    # Build compact context string
+                    context_text = "".join(extracted_tokens[:pos])[-50:]
 
-                logprob_pairs.append(pair)
-                valid_pairs += 1
+                    pair = LogProbPair(
+                        position=pos,
+                        token_id=-1,  # No token ID in text-only mode
+                        token_str=token_str,
+                        logprob1=original_map[token_str],
+                        logprob2=fresh_map[token_str],
+                        context=context_text,
+                    )
 
-                diff = original_map[token_id] - fresh_map[token_id]
-                logger.debug(
-                    f"Token '{token_str}' (ID: {token_id}): "
-                    f"orig={original_map[token_id]:.3f}, "
-                    f"fresh={fresh_map[token_id]:.3f}, diff={diff:.3f}"
-                )
+                    logprob_pairs.append(pair)
+                    valid_pairs += 1
+
+                    diff = original_map[token_str] - fresh_map[token_str]
+                    logger.debug(
+                        f"Token '{token_str}': "
+                        f"orig={original_map[token_str]:.3f}, "
+                        f"fresh={fresh_map[token_str]:.3f}, diff={diff:.3f}"
+                    )
+            else:
+                # Token ID-based matching (original behavior)
+                # Align token IDs between original and fresh
+                original_map = dict(zip(original_token_ids, original_logprobs, strict=False))
+                fresh_map = dict(zip(fresh_token_ids, fresh_logprobs, strict=False))
+
+                # Find common token IDs
+                common_token_ids = set(original_token_ids) & set(fresh_token_ids)
+
+                # Log if overlap is low
+                if len(common_token_ids) < 15:
+                    problematic_positions.append((pos, len(common_token_ids)))
+                    logger.warning(
+                        f"Low token overlap at position {pos}: "
+                        f"{len(common_token_ids)}/{len(original_token_ids)} tokens"
+                    )
+
+                # Create pairs for common tokens (limit to top 10)
+                for token_id in list(common_token_ids)[:10]:
+                    token_str = self.tokenizer.convert_ids_to_tokens([token_id])[0]
+
+                    # Build compact context string
+                    context_text = "".join(extracted_tokens[:pos])[-50:]
+
+                    pair = LogProbPair(
+                        position=pos,
+                        token_id=token_id,
+                        token_str=token_str,
+                        logprob1=original_map[token_id],
+                        logprob2=fresh_map[token_id],
+                        context=context_text,
+                    )
+
+                    logprob_pairs.append(pair)
+                    valid_pairs += 1
+
+                    diff = original_map[token_id] - fresh_map[token_id]
+                    logger.debug(
+                        f"Token '{token_str}' (ID: {token_id}): "
+                        f"orig={original_map[token_id]:.3f}, "
+                        f"fresh={fresh_map[token_id]:.3f}, diff={diff:.3f}"
+                    )
 
         logger.info(
             f"Verification complete: {valid_pairs} valid pairs from {actual_samples} positions"
