@@ -225,6 +225,56 @@ class ResponseVerifier:
         digest = hashlib.md5(cleaned.encode("utf-8")).hexdigest()[:8]
         return -int(digest, 16)
 
+    @classmethod
+    def _compute_token_char_spans(
+        cls, tokens: list[str], response_text: str
+    ) -> tuple[list[tuple[int, int]], list[int]]:
+        """
+        Align tokens to character spans within the original response text.
+
+        Returns a tuple of (spans, mismatches) where spans[i] = (start, end) character
+        indices for token i, and mismatches is a list of token indices that could not
+        be aligned cleanly.
+        """
+        spans: list[tuple[int, int]] = []
+        mismatches: list[int] = []
+        cursor = 0
+        text_len = len(response_text)
+
+        for idx, token in enumerate(tokens):
+            cleaned = cls._clean_text_token(token)
+
+            if cleaned == "":
+                spans.append((cursor, cursor))
+                continue
+
+            search_start = max(0, min(cursor, text_len))
+            found_idx = response_text.find(cleaned, search_start)
+
+            if found_idx == -1 and cleaned.strip():
+                stripped = cleaned.strip()
+                found_idx = response_text.find(stripped, search_start)
+                if found_idx != -1:
+                    # Expand backwards to include leading whitespace if present
+                    prefix_length = len(cleaned) - len(stripped)
+                    found_idx = max(0, found_idx - prefix_length)
+
+            if found_idx == -1:
+                # Fallback: assume consecutive placement based on current cursor
+                estimated_start = cursor
+                estimated_end = cursor + len(cleaned)
+                spans.append((estimated_start, estimated_end))
+                cursor = estimated_end
+                mismatches.append(idx)
+                continue
+
+            start = found_idx
+            end = start + len(cleaned)
+            spans.append((start, end))
+            cursor = end
+
+        return spans, mismatches
+
     async def extract_tokens_from_logprobs(
         self, logprobs: dict[str, Any], text_only_fallback: bool = False
     ) -> tuple[list[str], list[int]]:
@@ -630,6 +680,19 @@ class ResponseVerifier:
         logger.info(f"Number of tokens: {len(logprobs['content'])}")
         logger.info(f"Using text-based matching: {use_text_matching}")
 
+        token_char_spans: list[tuple[int, int]] | None = None
+        span_mismatches: list[int] = []
+        if response_content and use_text_matching:
+            token_char_spans, span_mismatches = self._compute_token_char_spans(
+                extracted_tokens, response_content
+            )
+            if span_mismatches:
+                logger.warning(
+                    "Could not align %d token(s) to response text; positions: %s",
+                    len(span_mismatches),
+                    span_mismatches[:10],
+                )
+
         if len(extracted_tokens) < 2:
             error_msg = f"Response too short for verification: only {len(extracted_tokens)} tokens extracted. "
             if len(extracted_tokens) == 0 and len(logprobs.get("content", [])) > 0:
@@ -758,7 +821,16 @@ class ResponseVerifier:
                 content_entry = content_list[pos] if pos < len(content_list) else {}
                 target_original_logprob = content_entry.get("logprob")
 
-                char_position = len("".join(extracted_tokens[:pos]))
+                if token_char_spans and pos < len(token_char_spans):
+                    char_position = token_char_spans[pos][0]
+                else:
+                    char_position = len("".join(extracted_tokens[:pos]))
+
+                if token_char_spans and pos < len(token_char_spans):
+                    _, char_end = token_char_spans[pos]
+                else:
+                    char_end = char_position + len(target_clean)
+
                 if response_content is not None:
                     context_prefix = response_content[:char_position]
                     context_text = context_prefix[-50:]
