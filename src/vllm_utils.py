@@ -54,7 +54,10 @@ def start_vllm_server(model: str, port: int, verbose: bool = False) -> subproces
 
             if attempt < max_attempts - 1:
                 if attempt == 0:
-                    click.echo("Waiting for vLLM server to start...", nl=False)
+                    click.echo(
+                        "Waiting for vLLM server to start (if you didn't already download the model(s) this may take a while)...",
+                        nl=False,
+                    )
                 elif attempt % 5 == 0:
                     click.echo(".", nl=False)
                 time.sleep(2)
