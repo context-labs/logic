@@ -16,6 +16,7 @@ MODELS=(
     "Qwen/Qwen2-1.5B-Instruct"
     "Qwen/Qwen2.5-3B-Instruct"
     "meta-llama/Llama-3.1-8B-Instruct"
+    "meta-llama/llama-3.2-3b-instruct"
     "mistralai/Mistral-7B-Instruct-v0.3"
 )
 

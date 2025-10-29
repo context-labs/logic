@@ -29,6 +29,7 @@ PROMPT = "Explain quantum computing in simple terms"
 
 # Paths
 VERIFICATION_DIR = Path(".verification_results")
+LOG_FILE = None  # Global log file handle
 
 # Colors for output
 GREEN = "\033[92m"
@@ -38,24 +39,38 @@ BLUE = "\033[94m"
 RESET = "\033[0m"
 
 
+def log_to_file(msg, prefix=""):
+    """Write message to log file."""
+    if LOG_FILE:
+        # Strip ANSI color codes for log file
+        import re
+        clean_msg = re.sub(r'\033\[[0-9;]+m', '', msg)
+        LOG_FILE.write(f"{prefix}{clean_msg}\n")
+        LOG_FILE.flush()
+
+
 def print_step(msg):
     """Print a step message."""
     print(f"\n{BLUE}>>> {msg}{RESET}")
+    log_to_file(msg, "\n>>> ")
 
 
 def print_success(msg):
     """Print a success message."""
     print(f"{GREEN}✓ {msg}{RESET}")
+    log_to_file(msg, "✓ ")
 
 
 def print_error(msg):
     """Print an error message."""
     print(f"{RED}✗ {msg}{RESET}")
+    log_to_file(msg, "✗ ")
 
 
 def print_info(msg):
     """Print an info message."""
     print(f"{YELLOW}  {msg}{RESET}")
+    log_to_file(msg, "  ")
 
 
 def cleanup_old_results():
@@ -118,8 +133,10 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider=No
         print_error(f"logprob-sample failed with exit code {result.returncode}")
         if result.stdout:
             print_error(f"stdout: {result.stdout}")
+            log_to_file(f"stdout: {result.stdout}")
         if result.stderr:
             print_error(f"stderr: {result.stderr}")
+            log_to_file(f"stderr: {result.stderr}")
         print_info("This might be an OpenRouter API issue. Try testing the API directly:")
         print_info(f"  curl -X POST {OPENROUTER_ENDPOINT}/chat/completions \\")
         print_info("    -H 'Authorization: Bearer YOUR_KEY' \\")
@@ -128,6 +145,12 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider=No
             f'    -d \'{{"model":"{openrouter_model}","messages":[{{"role":"user","content":"test"}}],"logprobs":true}}\''
         )
         return None
+
+    # Log successful sample output
+    if result.stdout:
+        log_to_file(f"logprob-sample stdout:\n{result.stdout}")
+    if result.stderr:
+        log_to_file(f"logprob-sample stderr:\n{result.stderr}")
 
     print_success("Sample generated successfully via OpenRouter")
 
@@ -247,7 +270,6 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
         "--verifier-model",
         verifier_model,
         "--text-only-matching",  # OpenRouter doesn't provide token IDs
-        "--verbose",
     ]
 
     print_info(f"Local Verifier Model: {verifier_model}")
@@ -257,10 +279,12 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
 
     print_info("Verification output:")
     print(result.stdout)
+    log_to_file(result.stdout)
 
     if result.stderr:
         print_info("stderr:")
         print(result.stderr)
+        log_to_file(result.stderr)
 
     return result
 
@@ -293,6 +317,8 @@ def parse_args():
 
 def main():
     """Main test function."""
+    global LOG_FILE
+
     # Load environment variables from .env file (override shell variables)
     load_dotenv(override=True)
 
@@ -303,15 +329,48 @@ def main():
     test_sample_size = args.test_sample_size
     provider = args.provider
 
+    # Create log file and set up logging to always capture DEBUG level
+    import logging
+    from datetime import datetime
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_filename = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
+    VERIFICATION_DIR.mkdir(exist_ok=True)
+    LOG_FILE = open(log_filename, "w", encoding="utf-8")
+
+    # Set up file handler to capture ALL logs at DEBUG level
+    file_handler = logging.FileHandler(log_filename, mode='a', encoding='utf-8')
+    file_handler.setLevel(logging.DEBUG)
+    file_formatter = logging.Formatter(
+        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        datefmt='%H:%M:%S'
+    )
+    file_handler.setFormatter(file_formatter)
+
+    # Add file handler to root logger to capture everything
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.DEBUG)
+    root_logger.addHandler(file_handler)
+
+    # Also add to specific loggers we care about
+    for logger_name in ['src.core', 'src.verify', 'src.sample', 'openai', 'httpcore', 'urllib3.connectionpool']:
+        logger = logging.getLogger(logger_name)
+        logger.setLevel(logging.DEBUG)
+
     # Validate that provider is provided if sample size > 1
     if test_sample_size > 1 and not provider:
         print_error("--provider flag is required when --test-sample-size > 1")
         print_info("This ensures all samples use the same provider for consistency")
+        # Clean up handlers before returning
+        root_logger.removeHandler(file_handler)
+        file_handler.close()
+        LOG_FILE.close()
         return 1
 
-    print(f"\n{'=' * 60}")
-    print("Integration Test: OpenRouter Verification")
-    print(f"{'=' * 60}")
+    header = f"\n{'=' * 60}\nIntegration Test: OpenRouter Verification\n{'=' * 60}"
+    print(header)
+    log_to_file(header.strip())
+
+    print_info(f"Log file: {log_filename}")
     print_info(f"OpenRouter Model: {openrouter_model}")
     print_info(f"Local Model:      {local_model}")
     print_info(f"Test Sample Size: {test_sample_size}")
@@ -405,9 +464,24 @@ def main():
         if vllm_process:
             kill_vllm(vllm_process)
 
-        print(f"\n{'=' * 60}")
-        print("Test completed")
-        print(f"{'=' * 60}\n")
+        footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
+        print(footer)
+        log_to_file(footer.strip())
+
+        # Clean up logging handlers
+        try:
+            root_logger.removeHandler(file_handler)
+            file_handler.close()
+        except (NameError, Exception):
+            pass  # Handler not set up or already closed
+
+        # Close log file
+        if LOG_FILE:
+            LOG_FILE.close()
+            try:
+                print(f"Full log saved to: {log_filename}")
+            except NameError:
+                pass  # log_filename not defined if early error
 
 
 if __name__ == "__main__":

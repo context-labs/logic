@@ -226,6 +226,60 @@ class ResponseVerifier:
         return -int(digest, 16)
 
     @classmethod
+    def _deduplicate_tokens(
+        cls, tokens: list[str], response_text: str
+    ) -> tuple[list[str], list[int]]:
+        """
+        Remove duplicate consecutive tokens that don't appear in the response text.
+
+        Some APIs (like OpenRouter) may return duplicate tokens in logprobs that
+        don't actually appear in the response text. This method detects and removes
+        such duplicates.
+
+        Returns:
+            Tuple of (deduplicated_tokens, skip_indices) where skip_indices contains
+            the original indices of tokens that were identified as duplicates.
+        """
+        if not tokens or not response_text:
+            return tokens, []
+
+        # Quick check: if joining all tokens matches response text, no deduplication needed
+        reconstructed = "".join(tokens)
+        if reconstructed == response_text:
+            return tokens, []
+
+        deduplicated = []
+        skip_indices = []
+
+        for idx, token in enumerate(tokens):
+            # Check if this is a duplicate of the previous token
+            if idx > 0 and token == tokens[idx - 1]:
+                # Test if skipping this token improves alignment
+                test_reconstructed = "".join(deduplicated + tokens[idx + 1:])
+                current_reconstructed = "".join(deduplicated + [token] + tokens[idx + 1:])
+
+                # If skipping gives us closer match to response text, mark as duplicate
+                if len(test_reconstructed) <= len(response_text):
+                    # Count how many leading characters match
+                    test_match_len = sum(
+                        1 for a, b in zip(test_reconstructed, response_text) if a == b
+                    )
+                    current_match_len = sum(
+                        1 for a, b in zip(current_reconstructed, response_text) if a == b
+                    )
+
+                    if test_match_len >= current_match_len:
+                        logger.debug(f"Skipping duplicate token at index {idx}: {repr(token)}")
+                        skip_indices.append(idx)
+                        continue
+
+            deduplicated.append(token)
+
+        if skip_indices:
+            logger.info(f"Removed {len(skip_indices)} duplicate token(s) at indices: {skip_indices[:10]}")
+
+        return deduplicated, skip_indices
+
     def _compute_token_char_spans(
         cls, tokens: list[str], response_text: str
     ) -> tuple[list[tuple[int, int]], list[int]]:
@@ -240,6 +294,8 @@ class ResponseVerifier:
         mismatches: list[int] = []
         cursor = 0
         text_len = len(response_text)
+        last_successful_span = None
+        last_token = None
 
         for idx, token in enumerate(tokens):
             cleaned = cls._clean_text_token(token)
@@ -259,19 +315,59 @@ class ResponseVerifier:
                     prefix_length = len(cleaned) - len(stripped)
                     found_idx = max(0, found_idx - prefix_length)
 
+            # Check if this token is found but seems misaligned
+            if found_idx != -1:
+                # If this token equals the previous token and was found far from cursor,
+                # it might be a duplicate token bug
+                if (
+                    idx > 0
+                    and token == last_token
+                    and last_successful_span is not None
+                    and found_idx > cursor + len(cleaned) * 2  # Found much later than expected
+                ):
+                    # This looks like a duplicate - reuse previous span
+                    spans.append(last_successful_span)
+                    mismatches.append(idx)
+                    logger.debug(
+                        f"Token {idx} appears to be a duplicate of token {idx-1}: {repr(token)}. "
+                        f"Expected near position {cursor}, found at {found_idx}. Reusing span {last_successful_span}."
+                    )
+                    # Don't advance cursor for duplicate tokens
+                    continue
+
             if found_idx == -1:
+                # Check if this is a duplicate of the previous token (common API bug)
+                if (
+                    idx > 0
+                    and token == last_token
+                    and last_successful_span is not None
+                ):
+                    # Reuse the previous token's span for this duplicate
+                    spans.append(last_successful_span)
+                    mismatches.append(idx)
+                    logger.debug(
+                        f"Token {idx} appears to be a duplicate of token {idx-1}: {repr(token)}. "
+                        f"Not found in text. Reusing span {last_successful_span}."
+                    )
+                    # Don't advance cursor for duplicate tokens
+                    continue
+
                 # Fallback: assume consecutive placement based on current cursor
                 estimated_start = cursor
                 estimated_end = cursor + len(cleaned)
                 spans.append((estimated_start, estimated_end))
                 cursor = estimated_end
                 mismatches.append(idx)
+                last_token = token
+                last_successful_span = None
                 continue
 
             start = found_idx
             end = start + len(cleaned)
             spans.append((start, end))
             cursor = end
+            last_successful_span = (start, end)
+            last_token = token
 
         return spans, mismatches
 
@@ -423,6 +519,7 @@ class ResponseVerifier:
         position: int,
         use_text_matching: bool = False,
         response_content: str = None,
+        token_char_spans: list[tuple[int, int]] | None = None,
     ) -> tuple[list[int], list[float], list[str]]:
         """
         Predict the logprobs for the next token at a given position.
@@ -434,6 +531,7 @@ class ResponseVerifier:
             position: Position to predict at
             use_text_matching: If True, return token strings for text-based matching
             response_content: The actual response text (used for accurate context)
+            token_char_spans: Optional list of (start, end) character spans for each token
 
         Returns:
             Tuple of (token_ids, logprobs, token_strings) for top predictions
@@ -458,12 +556,17 @@ class ResponseVerifier:
         # Create assistant message with context up to position
         if response_content is not None:
             # Best approach: use actual response content up to this token position
-            # Build cumulative text by joining tokens to find character position
-            reconstructed_text = "".join(assistant_message_tokens)
-            char_position = len(reconstructed_text)
+            if token_char_spans and position < len(token_char_spans):
+                # Use the precise character position from token_char_spans
+                char_position = token_char_spans[position][0]
+                logger.debug(f"Using token_char_spans for position {position}: char_position={char_position}")
+            else:
+                # Fallback: Build cumulative text by joining tokens to find character position
+                reconstructed_text = "".join(assistant_message_tokens)
+                char_position = len(reconstructed_text)
+                logger.debug(f"Using reconstructed text for position {position}: char_position={char_position}")
 
-            # Use actual content up to this character position (with some tolerance)
-            # In case of slight misalignment, use the reconstructed length as guide
+            # Use actual content up to this character position
             if char_position <= len(response_content):
                 text_so_far = response_content[:char_position]
             else:
@@ -471,7 +574,7 @@ class ResponseVerifier:
                 logger.warning(
                     f"Character position {char_position} exceeds content length {len(response_content)}, using reconstructed text"
                 )
-                text_so_far = reconstructed_text
+                text_so_far = "".join(assistant_message_tokens)
         elif use_text_matching or -1 in assistant_message_token_ids:
             # Text-based matching: use raw token strings
             text_so_far = "".join(assistant_message_tokens)
@@ -784,6 +887,7 @@ class ResponseVerifier:
                     pos,
                     use_text_matching,
                     response_content,
+                    token_char_spans,
                 )
 
         # Fetch fresh logprobs with throttling
