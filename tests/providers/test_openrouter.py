@@ -109,7 +109,7 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider=No
     # cmd is: [uv, run, logprob-sample, --endpoint, URL, --model, MODEL, --api-key, KEY, --prompt, TEXT, --no-stream, (--provider, PROVIDER)]
     # Hide the API key in the command output
     api_key_idx = cmd.index("--api-key")
-    cmd_display = cmd[:api_key_idx+1] + ["<hidden>"] + cmd[api_key_idx+2:]
+    cmd_display = cmd[: api_key_idx + 1] + ["<hidden>"] + cmd[api_key_idx + 2 :]
     print_info(f"Command: {' '.join(cmd_display)}")
 
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -247,6 +247,7 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
         "--verifier-model",
         verifier_model,
         "--text-only-matching",  # OpenRouter doesn't provide token IDs
+        "--verbose",
     ]
 
     print_info(f"Local Verifier Model: {verifier_model}")
@@ -333,9 +334,13 @@ def main():
         verification_files = []
         for i in range(test_sample_size):
             print_info(f"Generating sample {i + 1}/{test_sample_size}...")
-            verification_file = run_logprob_sample_openrouter(openrouter_model, PROMPT, api_key, provider)
+            verification_file = run_logprob_sample_openrouter(
+                openrouter_model, PROMPT, api_key, provider
+            )
             if not verification_file:
-                print_error(f"Failed to generate verification data {i + 1}/{test_sample_size} from OpenRouter")
+                print_error(
+                    f"Failed to generate verification data {i + 1}/{test_sample_size} from OpenRouter"
+                )
                 return 1
             verification_files.append(verification_file)
 
