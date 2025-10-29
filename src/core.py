@@ -418,9 +418,12 @@ class ResponseVerifier:
                 continue
 
             try:
-                # Use the token string from the API if available, otherwise decode from ID
+                # In token ID mode: always decode from token ID for consistency
+                # In text-only mode: use the token string as-is
                 if token_id_value is not None:
-                    token_str_value = token_str or self.tokenizer.decode([token_id_value])
+                    # Always decode from token ID to ensure consistency with verification
+                    # This matches verification-server behavior (line 137)
+                    token_str_value = self.tokenizer.decode([token_id_value])
                 else:
                     # Text-only fallback: use the token string as-is
                     token_str_value = token_str
@@ -553,39 +556,42 @@ class ResponseVerifier:
         logger.debug(f"Context: {''.join(assistant_message_tokens)[-50:]}")
 
         # Create assistant message with context up to position
-        if response_content is not None:
-            # Best approach: use actual response content up to this token position
-            if token_char_spans and position < len(token_char_spans):
-                # Use the precise character position from token_char_spans
-                char_position = token_char_spans[position][0]
-                logger.debug(
-                    f"Using token_char_spans for position {position}: char_position={char_position}"
-                )
-            else:
-                # Fallback: Build cumulative text by joining tokens to find character position
-                reconstructed_text = "".join(assistant_message_tokens)
-                char_position = len(reconstructed_text)
-                logger.debug(
-                    f"Using reconstructed text for position {position}: char_position={char_position}"
-                )
+        # This logic must match verification-server/verify/verify_data_modules.py line 184
+        if use_text_matching:
+            # Text-based matching mode: special handling for response_content alignment
+            if response_content is not None:
+                # Best approach: use actual response content up to this token position
+                if token_char_spans and position < len(token_char_spans):
+                    # Use the precise character position from token_char_spans
+                    char_position = token_char_spans[position][0]
+                    logger.debug(
+                        f"Using token_char_spans for position {position}: char_position={char_position}"
+                    )
+                else:
+                    # Fallback: Build cumulative text by joining tokens to find character position
+                    reconstructed_text = "".join(assistant_message_tokens)
+                    char_position = len(reconstructed_text)
+                    logger.debug(
+                        f"Using reconstructed text for position {position}: char_position={char_position}"
+                    )
 
-            # Use actual content up to this character position
-            if char_position <= len(response_content):
-                text_so_far = response_content[:char_position]
+                # Use actual content up to this character position
+                if char_position <= len(response_content):
+                    text_so_far = response_content[:char_position]
+                else:
+                    # Fallback: use reconstructed if content seems too short
+                    logger.warning(
+                        f"Character position {char_position} exceeds content length {len(response_content)}, using reconstructed text"
+                    )
+                    text_so_far = "".join(assistant_message_tokens)
             else:
-                # Fallback: use reconstructed if content seems too short
-                logger.warning(
-                    f"Character position {char_position} exceeds content length {len(response_content)}, using reconstructed text"
-                )
+                # No response_content: use raw token strings
                 text_so_far = "".join(assistant_message_tokens)
-        elif use_text_matching or -1 in assistant_message_token_ids:
-            # Text-based matching: use raw token strings
-            text_so_far = "".join(assistant_message_tokens)
         else:
-            # Token ID-based: decode token IDs to get the actual text
-            text_so_far = self.tokenizer.decode(
-                assistant_message_token_ids, skip_special_tokens=False
-            )
+            # Token ID-based mode: always use decoded tokens joined together
+            # This matches verification-server behavior exactly (line 184)
+            # Do NOT use response_content or token_char_spans in token ID mode
+            text_so_far = "".join(assistant_message_tokens)
         assistant_message_object = {"role": "assistant", "content": text_so_far}
         messages.append(assistant_message_object)
 
@@ -1232,9 +1238,9 @@ class ResponseVerifier:
                 else:
                     target_token_stats["target_missing_positions"].append(pos)
 
-                # Log if overlap is low (relaxed from 15 to 10 for more lenient matching)
+                # Log if overlap is low (matches verification-server threshold of 15)
                 # But consider it acceptable if target token is found at reasonable rank
-                is_problematic = len(common_token_ids) < 10 and (
+                is_problematic = len(common_token_ids) < 15 and (
                     not target_in_fresh or target_rank_in_fresh > 10
                 )
 
@@ -1249,8 +1255,8 @@ class ResponseVerifier:
                         f"Target token (ID {target_token_id}): {target_status}"
                     )
 
-                # Create pairs for common tokens (limit to top 15 for better coverage)
-                for token_id in list(common_token_ids)[:15]:
+                # Create pairs for common tokens (limit to top 10 to match verification-server line 513)
+                for token_id in list(common_token_ids)[:10]:
                     token_str = self.tokenizer.convert_ids_to_tokens([token_id])[0]
 
                     # Build compact context string
