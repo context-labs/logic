@@ -117,8 +117,6 @@ def run_logprob_sample(endpoint, model, prompt):
         model,
         "--prompt",
         prompt,
-        "--n-samples",
-        "30",
     ]
 
     print_info(f"Command: {' '.join(cmd)}")
@@ -157,6 +155,8 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
         verifier_endpoint,
         "--verifier-model",
         verifier_model,
+        "--n-samples",
+        "30",
     ]
 
     print_info(f"Command: {' '.join(cmd)}")
