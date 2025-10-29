@@ -517,6 +517,17 @@ class ResponseVerifier:
                 token_strs.append(token_str)
                 logprobs.append(logprob_for_token)
 
+            if logger.isEnabledFor(logging.DEBUG):
+                preview = [
+                    (
+                        top_logprobs_list[i].get("token"),
+                        top_logprobs_list[i].get("token_id"),
+                        float(logprobs[i]) if i < len(logprobs) else None,
+                    )
+                    for i in range(min(len(top_logprobs_list), 5))
+                ]
+                logger.debug("Raw fresh top logprobs preview: %s", preview)
+
             logger.debug(f"Generated token strings: {token_strs[:5]}...")
             logger.debug(f"Generated token IDs: {token_ids[:5]}...")
 
@@ -850,6 +861,17 @@ class ResponseVerifier:
                         target_clean,
                     )
                     if logger.isEnabledFor(logging.INFO):
+                        expected_slice = ""
+                        if response_content is not None and 0 <= char_position < len(response_content):
+                            expected_slice = response_content[char_position : char_position + 15]
+                        prior_tokens = extracted_tokens[max(0, pos - 3) : pos + 1]
+                        logger.info(
+                            "Position %d expected next text '%s' (char_index=%d) prior_tokens=%s",
+                            pos,
+                            expected_slice.replace("\n", "\\n"),
+                            char_position,
+                            [repr(tok) for tok in prior_tokens],
+                        )
                         fresh_top_preview = [
                             (self._clean_text_token(token), float(lp))
                             for token, lp in fresh_candidates[:5]
