@@ -293,13 +293,16 @@ def main():
     test_sample_size = args.test_sample_size
     provider = args.provider
 
+    # Create verification directory and clean up old files first
+    VERIFICATION_DIR.mkdir(exist_ok=True)
+    cleanup_old_results()
+
     # Create log file and set up logging to always capture DEBUG level
     import logging
     from datetime import datetime
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_filename = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
-    VERIFICATION_DIR.mkdir(exist_ok=True)
 
     with ExitStack() as stack:
         LOG_FILE = stack.enter_context(log_filename.open("w", encoding="utf-8"))
@@ -353,9 +356,6 @@ def main():
             api_key = get_openrouter_api_key()
             if not api_key:
                 return 1
-
-            # Clean up old results
-            cleanup_old_results()
 
             # Step 1: Generate all samples from OpenRouter first
             print_step(f"Generating {test_sample_size} samples from OpenRouter")
