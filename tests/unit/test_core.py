@@ -248,3 +248,57 @@ async def test_sample_logprobs_roundtrip_compression(mock_verifier):
     assert target_pair.token_str == "tok104"
     assert target_pair.logprob1 == pytest.approx(-0.457, abs=1e-3)
     assert target_pair.logprob2 == pytest.approx(-0.222, abs=1e-9)
+
+
+@pytest.mark.asyncio
+async def test_sample_logprobs_text_matching(mock_verifier):
+    """Ensure text-only matching produces logprob pairs."""
+    verifier = mock_verifier
+    verifier.text_only_matching = True
+
+    logprobs = {
+        "content": [
+            {
+                "token": "Hello",
+                "logprob": -0.1,
+                "top_logprobs": [
+                    {"token": "Hello", "logprob": -0.1},
+                    {"token": "Hi", "logprob": -0.5},
+                ],
+            },
+            {
+                "token": " world",
+                "logprob": -0.2,
+                "top_logprobs": [
+                    {"token": " world", "logprob": -0.2},
+                    {"token": " there", "logprob": -0.7},
+                ],
+            },
+        ]
+    }
+
+    request = {"messages": [{"role": "user", "content": "Hi"}]}
+
+    verifier.extract_tokens_from_logprobs = AsyncMock(return_value=(["Hello", " world"], [-1, -1]))
+
+    async def fake_predict(messages, extracted_tokens, extracted_ids, pos, use_text, response_text):
+        assert use_text is True
+        assert pos == 1
+        return ([-1, -1], [-0.25, -0.8], [" world", " there"])
+
+    verifier.predict_next_token_logprobs = AsyncMock(side_effect=fake_predict)
+
+    pairs = await verifier.sample_logprobs(
+        request=request,
+        logprobs=logprobs,
+        n_samples=1,
+        min_verifiable_positions=1,
+        response_content="Hello world",
+    )
+
+    assert len(pairs) >= 1
+    target_pair = next((p for p in pairs if p.token_str == " world"), None)
+    assert target_pair is not None
+    assert target_pair.token_id < 0
+    assert target_pair.logprob1 == pytest.approx(-0.2, abs=1e-6)
+    assert target_pair.logprob2 == pytest.approx(-0.25, abs=1e-9)
