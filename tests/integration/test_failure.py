@@ -117,6 +117,8 @@ def run_logprob_sample(endpoint, model, prompt):
         model,
         "--prompt",
         prompt,
+        "--n-samples",
+        "30",
     ]
 
     print_info(f"Command: {' '.join(cmd)}")
