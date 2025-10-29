@@ -14,11 +14,12 @@ import json
 import os
 import subprocess
 import sys
-import time
 from contextlib import ExitStack
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+from src.vllm_utils import kill_vllm_server, start_vllm_server
 
 # Default Configuration
 DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.1-8b-instruct"  # OpenRouter naming
@@ -189,72 +190,27 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider=No
 
 
 def start_vllm(model, port):
-    """Start vLLM server."""
+    """Start vLLM server using shared utilities."""
     print_step(f"Starting local vLLM server with {model} on port {port}")
-
-    cmd = [
-        "python",
-        "-m",
-        "vllm.entrypoints.openai.api_server",
-        "--model",
-        model,
-        "--port",
-        str(port),
-    ]
-
-    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-
-    # Wait for server to be ready
     print_info("Waiting for server to start...")
-    max_attempts = 60
-    for i in range(max_attempts):
-        try:
-            import urllib.request
+    try:
+        process = start_vllm_server(model, port, verbose=False)
+    except SystemExit:
+        print_error("Server failed to start")
+        return None
 
-            urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
-            print_success("vLLM server started successfully")
-            return process
-        except Exception:
-            # Check if process has died
-            if process.poll() is not None:
-                print_error("Server process died")
-                stdout, stderr = process.communicate()
-                if stderr:
-                    print_error(f"stderr: {stderr}")
-                if stdout:
-                    print_info(f"stdout: {stdout}")
-                return None
-
-            if i < max_attempts - 1:
-                time.sleep(2)
-            else:
-                print_error("Server failed to start (timeout)")
-                # Get any output before killing
-                process.terminate()
-                try:
-                    stdout, stderr = process.communicate(timeout=5)
-                    if stderr:
-                        print_error(f"stderr: {stderr}")
-                    if stdout:
-                        print_info(f"stdout: {stdout}")
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                return None
-
+    print_success("vLLM server started successfully")
     return process
 
 
 def kill_vllm(process):
-    """Kill vLLM server process."""
-    if process:
-        print_step("Stopping vLLM server")
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        print_success("vLLM server stopped")
+    """Kill vLLM server process using shared utilities."""
+    if not process:
+        return
+
+    print_step("Stopping vLLM server")
+    kill_vllm_server(process, verbose=False)
+    print_success("vLLM server stopped")
 
 
 def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):

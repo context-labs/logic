@@ -10,14 +10,13 @@ a verification model.
 import asyncio
 import json
 import logging
-import subprocess
 import sys
-import time
 
 import click
 
 from .core import ResponseVerifier
 from .utils import InvalidLogprobsError
+from .vllm_utils import kill_vllm_server, start_vllm_server
 
 
 def setup_logging(verbose: bool):
@@ -28,81 +27,6 @@ def setup_logging(verbose: bool):
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         datefmt="%H:%M:%S",
     )
-
-
-def start_vllm_server(model: str, port: int, verbose: bool = False):
-    """Start vLLM server and wait for it to be ready."""
-    import urllib.request
-
-    click.echo(f"\nStarting vLLM server with model {model} on port {port}...")
-
-    cmd = [
-        "python",
-        "-m",
-        "vllm.entrypoints.openai.api_server",
-        "--model",
-        model,
-        "--port",
-        str(port),
-    ]
-
-    if verbose:
-        click.echo(f"Command: {' '.join(cmd)}")
-
-    process = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE if not verbose else None,
-        stderr=subprocess.PIPE if not verbose else None,
-        text=True,
-    )
-
-    # Wait for server to be ready
-    max_attempts = 60
-    for i in range(max_attempts):
-        try:
-            urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
-            click.echo(f"vLLM server started successfully (PID: {process.pid})")
-            return process
-        except Exception:
-            if process.poll() is not None:
-                click.echo("Error: vLLM server process died during startup", err=True)
-                if not verbose:
-                    stdout, stderr = process.communicate()
-                    if stderr:
-                        click.echo(f"stderr: {stderr}", err=True)
-                sys.exit(1)
-
-            if i < max_attempts - 1:
-                if i == 0:
-                    click.echo("Waiting for vLLM server to start...", nl=False)
-                elif i % 5 == 0:
-                    click.echo(".", nl=False)
-                time.sleep(2)
-            else:
-                click.echo("\nError: vLLM server failed to start (timeout)", err=True)
-                process.terminate()
-                sys.exit(1)
-
-    return process
-
-
-def kill_vllm_server(process, verbose: bool = False):
-    """Kill vLLM server process."""
-    if process:
-        if verbose:
-            click.echo(f"\nStopping vLLM server (PID: {process.pid})...")
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-            if verbose:
-                click.echo("vLLM server stopped successfully")
-        except subprocess.TimeoutExpired:
-            if verbose:
-                click.echo("Force killing vLLM server...")
-            process.kill()
-            process.wait()
-            if verbose:
-                click.echo("vLLM server killed")
 
 
 @click.command()
