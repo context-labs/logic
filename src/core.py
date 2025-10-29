@@ -255,8 +255,8 @@ class ResponseVerifier:
             # Check if this is a duplicate of the previous token
             if idx > 0 and token == tokens[idx - 1]:
                 # Test if skipping this token improves alignment
-                test_reconstructed = "".join(deduplicated + tokens[idx + 1:])
-                current_reconstructed = "".join(deduplicated + [token] + tokens[idx + 1:])
+                test_reconstructed = "".join(deduplicated + tokens[idx + 1 :])
+                current_reconstructed = "".join(deduplicated + [token] + tokens[idx + 1 :])
 
                 # If skipping gives us closer match to response text, mark as duplicate
                 if len(test_reconstructed) <= len(response_text):
@@ -276,10 +276,13 @@ class ResponseVerifier:
             deduplicated.append(token)
 
         if skip_indices:
-            logger.info(f"Removed {len(skip_indices)} duplicate token(s) at indices: {skip_indices[:10]}")
+            logger.info(
+                f"Removed {len(skip_indices)} duplicate token(s) at indices: {skip_indices[:10]}"
+            )
 
         return deduplicated, skip_indices
 
+    @classmethod
     def _compute_token_char_spans(
         cls, tokens: list[str], response_text: str
     ) -> tuple[list[tuple[int, int]], list[int]]:
@@ -329,7 +332,7 @@ class ResponseVerifier:
                     spans.append(last_successful_span)
                     mismatches.append(idx)
                     logger.debug(
-                        f"Token {idx} appears to be a duplicate of token {idx-1}: {repr(token)}. "
+                        f"Token {idx} appears to be a duplicate of token {idx - 1}: {repr(token)}. "
                         f"Expected near position {cursor}, found at {found_idx}. Reusing span {last_successful_span}."
                     )
                     # Don't advance cursor for duplicate tokens
@@ -337,16 +340,12 @@ class ResponseVerifier:
 
             if found_idx == -1:
                 # Check if this is a duplicate of the previous token (common API bug)
-                if (
-                    idx > 0
-                    and token == last_token
-                    and last_successful_span is not None
-                ):
+                if idx > 0 and token == last_token and last_successful_span is not None:
                     # Reuse the previous token's span for this duplicate
                     spans.append(last_successful_span)
                     mismatches.append(idx)
                     logger.debug(
-                        f"Token {idx} appears to be a duplicate of token {idx-1}: {repr(token)}. "
+                        f"Token {idx} appears to be a duplicate of token {idx - 1}: {repr(token)}. "
                         f"Not found in text. Reusing span {last_successful_span}."
                     )
                     # Don't advance cursor for duplicate tokens
@@ -559,12 +558,16 @@ class ResponseVerifier:
             if token_char_spans and position < len(token_char_spans):
                 # Use the precise character position from token_char_spans
                 char_position = token_char_spans[position][0]
-                logger.debug(f"Using token_char_spans for position {position}: char_position={char_position}")
+                logger.debug(
+                    f"Using token_char_spans for position {position}: char_position={char_position}"
+                )
             else:
                 # Fallback: Build cumulative text by joining tokens to find character position
                 reconstructed_text = "".join(assistant_message_tokens)
                 char_position = len(reconstructed_text)
-                logger.debug(f"Using reconstructed text for position {position}: char_position={char_position}")
+                logger.debug(
+                    f"Using reconstructed text for position {position}: char_position={char_position}"
+                )
 
             # Use actual content up to this character position
             if char_position <= len(response_content):
@@ -765,20 +768,10 @@ class ResponseVerifier:
                 logprobs, text_only_fallback=True
             )
         else:
-            # Try token ID-based matching first
+            # Token ID-based matching requires valid token IDs in the payload
             extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(
                 logprobs, text_only_fallback=False
             )
-
-            # Auto-fallback to text-only if token IDs not available
-            if len(extracted_tokens) < 2 and len(logprobs.get("content", [])) > 0:
-                logger.warning(
-                    "Token IDs not available in verification data. Falling back to text-based matching."
-                )
-                extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(
-                    logprobs, text_only_fallback=True
-                )
-                use_text_matching = True
 
         logger.info(f"Number of tokens: {len(logprobs['content'])}")
         logger.info(f"Using text-based matching: {use_text_matching}")
@@ -970,8 +963,7 @@ class ResponseVerifier:
 
                 if logger.isEnabledFor(logging.DEBUG):
                     fresh_preview = [
-                        (self._clean_text_token(token), float(lp))
-                        for token, lp in fresh_candidates
+                        (self._clean_text_token(token), float(lp)) for token, lp in fresh_candidates
                     ]
                     fresh_preview.sort(key=lambda item: item[1], reverse=True)
                     logger.debug(
@@ -983,9 +975,7 @@ class ResponseVerifier:
 
                 original_candidates: list[tuple[str, float]] = []
                 if target_token is not None and target_original_logprob is not None:
-                    original_candidates.append(
-                        (target_token, float(target_original_logprob))
-                    )
+                    original_candidates.append((target_token, float(target_original_logprob)))
                 for top_logprob in top_logprobs_at_pos:
                     token_text = top_logprob.get("token")
                     top_logprob_value = top_logprob.get("logprob")
@@ -994,9 +984,7 @@ class ResponseVerifier:
                     original_candidates.append((token_text, float(top_logprob_value)))
 
                 if not original_candidates:
-                    logger.warning(
-                        f"No original logprob candidates available at position {pos}"
-                    )
+                    logger.warning(f"No original logprob candidates available at position {pos}")
                     problematic_positions.append((pos, 0))
                     continue
 
@@ -1005,8 +993,7 @@ class ResponseVerifier:
 
                 if logger.isEnabledFor(logging.DEBUG):
                     original_preview = [
-                        (entry["clean"], entry["logprob"])
-                        for entry in original_map.values()
+                        (entry["clean"], entry["logprob"]) for entry in original_map.values()
                     ]
                     original_preview.sort(key=lambda item: item[1], reverse=True)
                     logger.debug(
@@ -1107,7 +1094,9 @@ class ResponseVerifier:
                     original_target = original_map.get(target_key)
                     fresh_target = fresh_map.get(target_key)
                     if original_target and fresh_target:
-                        display_token = original_target["clean"] or original_target["token"] or "<EMPTY>"
+                        display_token = (
+                            original_target["clean"] or original_target["token"] or "<EMPTY>"
+                        )
                         token_id_value = self._text_token_identifier(display_token)
                         pair_key = (original_target["primary"], fresh_target["primary"])
                         if pair_key not in processed_pair_keys:
@@ -1179,8 +1168,10 @@ class ResponseVerifier:
                     else ("found" if target_found else "NOT FOUND")
                 )
 
-                if overlap_count < 3 or not target_found or (
-                    target_rank_in_fresh > 10 and target_rank_in_fresh != -1
+                if (
+                    overlap_count < 3
+                    or not target_found
+                    or (target_rank_in_fresh > 10 and target_rank_in_fresh != -1)
                 ):
                     problematic_positions.append((pos, overlap_count))
                     logger.warning(

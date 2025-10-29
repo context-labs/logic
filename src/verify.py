@@ -50,7 +50,10 @@ def start_vllm_server(model: str, port: int, verbose: bool = False):
         click.echo(f"Command: {' '.join(cmd)}")
 
     process = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE if not verbose else None, stderr=subprocess.PIPE if not verbose else None, text=True
+        cmd,
+        stdout=subprocess.PIPE if not verbose else None,
+        stderr=subprocess.PIPE if not verbose else None,
+        text=True,
     )
 
     # Wait for server to be ready
@@ -270,7 +273,9 @@ def cli(
             click.echo(f"{BLUE}Verifier model:{RESET} {verifier_model}")
             click.echo(f"{BLUE}Tokens in response:{RESET} {len(logprobs.get('content', []))}")
             click.echo(f"{BLUE}Sampling positions:{RESET} {n_samples}")
-            click.echo(f"{BLUE}Matching mode:{RESET} {'Text-only' if text_only_matching else 'Token ID-based (with text fallback)'}")
+            click.echo(
+                f"{BLUE}Matching mode:{RESET} {'Text-only' if text_only_matching else 'Token ID-based (with text fallback)'}"
+            )
             if response_content:
                 click.echo(f"{BLUE}Using actual response text for context{RESET}")
             click.echo()

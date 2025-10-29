@@ -229,10 +229,19 @@ async def test_sample_logprobs_roundtrip_compression(mock_verifier):
 
     verifier.extract_tokens_from_logprobs = AsyncMock(return_value=(["A", "B"], [101, 104]))
 
-    async def fake_predict(messages, extracted_tokens, extracted_ids, pos, use_text, response_text):
+    async def fake_predict(
+        messages,
+        extracted_tokens,
+        extracted_ids,
+        pos,
+        use_text,
+        response_text,
+        token_char_spans,
+    ):
         assert pos == 1
         assert use_text is False
         assert response_text is None
+        assert token_char_spans is None
         return [104, 102], [-0.222, -0.5], ["tok104", "tok102"]
 
     verifier.predict_next_token_logprobs = AsyncMock(side_effect=fake_predict)
@@ -283,9 +292,18 @@ async def test_sample_logprobs_text_matching(mock_verifier):
 
     verifier.extract_tokens_from_logprobs = AsyncMock(return_value=(["Hello", " world"], [-1, -1]))
 
-    async def fake_predict(messages, extracted_tokens, extracted_ids, pos, use_text, response_text):
+    async def fake_predict(
+        messages,
+        extracted_tokens,
+        extracted_ids,
+        pos,
+        use_text,
+        response_text,
+        token_char_spans,
+    ):
         assert use_text is True
         assert pos == 1
+        assert token_char_spans == [(0, 5), (5, 11)]
         return ([-1, -1], [-0.25, -0.8], [" world", " there"])
 
     verifier.predict_next_token_logprobs = AsyncMock(side_effect=fake_predict)

@@ -44,7 +44,8 @@ def log_to_file(msg, prefix=""):
     if LOG_FILE:
         # Strip ANSI color codes for log file
         import re
-        clean_msg = re.sub(r'\033\[[0-9;]+m', '', msg)
+
+        clean_msg = re.sub(r"\033\[[0-9;]+m", "", msg)
         LOG_FILE.write(f"{prefix}{clean_msg}\n")
         LOG_FILE.flush()
 
@@ -332,17 +333,17 @@ def main():
     # Create log file and set up logging to always capture DEBUG level
     import logging
     from datetime import datetime
+
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_filename = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
     VERIFICATION_DIR.mkdir(exist_ok=True)
     LOG_FILE = open(log_filename, "w", encoding="utf-8")
 
     # Set up file handler to capture ALL logs at DEBUG level
-    file_handler = logging.FileHandler(log_filename, mode='a', encoding='utf-8')
+    file_handler = logging.FileHandler(log_filename, mode="a", encoding="utf-8")
     file_handler.setLevel(logging.DEBUG)
     file_formatter = logging.Formatter(
-        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        datefmt='%H:%M:%S'
+        "%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%H:%M:%S"
     )
     file_handler.setFormatter(file_formatter)
 
@@ -352,7 +353,14 @@ def main():
     root_logger.addHandler(file_handler)
 
     # Also add to specific loggers we care about
-    for logger_name in ['src.core', 'src.verify', 'src.sample', 'openai', 'httpcore', 'urllib3.connectionpool']:
+    for logger_name in [
+        "src.core",
+        "src.verify",
+        "src.sample",
+        "openai",
+        "httpcore",
+        "urllib3.connectionpool",
+    ]:
         logger = logging.getLogger(logger_name)
         logger.setLevel(logging.DEBUG)
 
@@ -478,10 +486,7 @@ def main():
         # Close log file
         if LOG_FILE:
             LOG_FILE.close()
-            try:
-                print(f"Full log saved to: {log_filename}")
-            except NameError:
-                pass  # log_filename not defined if early error
+            print(f"Full log saved to: {log_filename}")
 
 
 if __name__ == "__main__":
