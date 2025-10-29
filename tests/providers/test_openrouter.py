@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -337,156 +338,149 @@ def main():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_filename = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
     VERIFICATION_DIR.mkdir(exist_ok=True)
-    LOG_FILE = open(log_filename, "w", encoding="utf-8")
 
-    # Set up file handler to capture ALL logs at DEBUG level
-    file_handler = logging.FileHandler(log_filename, mode="a", encoding="utf-8")
-    file_handler.setLevel(logging.DEBUG)
-    file_formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%H:%M:%S"
-    )
-    file_handler.setFormatter(file_formatter)
+    with ExitStack() as stack:
+        LOG_FILE = stack.enter_context(log_filename.open("w", encoding="utf-8"))
 
-    # Add file handler to root logger to capture everything
-    root_logger = logging.getLogger()
-    root_logger.setLevel(logging.DEBUG)
-    root_logger.addHandler(file_handler)
+        # Set up file handler to capture ALL logs at DEBUG level
+        file_handler = logging.FileHandler(log_filename, mode="a", encoding="utf-8")
+        file_handler.setLevel(logging.DEBUG)
+        file_formatter = logging.Formatter(
+            "%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%H:%M:%S"
+        )
+        file_handler.setFormatter(file_formatter)
 
-    # Also add to specific loggers we care about
-    for logger_name in [
-        "src.core",
-        "src.verify",
-        "src.sample",
-        "openai",
-        "httpcore",
-        "urllib3.connectionpool",
-    ]:
-        logger = logging.getLogger(logger_name)
-        logger.setLevel(logging.DEBUG)
+        # Add file handler to root logger to capture everything
+        root_logger = logging.getLogger()
+        root_logger.setLevel(logging.DEBUG)
+        root_logger.addHandler(file_handler)
 
-    # Validate that provider is provided if sample size > 1
-    if test_sample_size > 1 and not provider:
-        print_error("--provider flag is required when --test-sample-size > 1")
-        print_info("This ensures all samples use the same provider for consistency")
-        # Clean up handlers before returning
-        root_logger.removeHandler(file_handler)
-        file_handler.close()
-        LOG_FILE.close()
-        return 1
+        # Also add to specific loggers we care about
+        for logger_name in [
+            "src.core",
+            "src.verify",
+            "src.sample",
+            "openai",
+            "httpcore",
+            "urllib3.connectionpool",
+        ]:
+            logger = logging.getLogger(logger_name)
+            logger.setLevel(logging.DEBUG)
 
-    header = f"\n{'=' * 60}\nIntegration Test: OpenRouter Verification\n{'=' * 60}"
-    print(header)
-    log_to_file(header.strip())
-
-    print_info(f"Log file: {log_filename}")
-    print_info(f"OpenRouter Model: {openrouter_model}")
-    print_info(f"Local Model:      {local_model}")
-    print_info(f"Test Sample Size: {test_sample_size}")
-    if provider:
-        print_info(f"Provider:         {provider}")
-
-    vllm_process = None
-
-    try:
-        # Get OpenRouter API key
-        api_key = get_openrouter_api_key()
-        if not api_key:
+        # Validate that provider is provided if sample size > 1
+        if test_sample_size > 1 and not provider:
+            print_error("--provider flag is required when --test-sample-size > 1")
+            print_info("This ensures all samples use the same provider for consistency")
             return 1
 
-        # Clean up old results
-        cleanup_old_results()
+        header = f"\n{'=' * 60}\nIntegration Test: OpenRouter Verification\n{'=' * 60}"
+        print(header)
+        log_to_file(header.strip())
 
-        # Step 1: Generate all samples from OpenRouter first
-        print_step(f"Generating {test_sample_size} samples from OpenRouter")
-        verification_files = []
-        for i in range(test_sample_size):
-            print_info(f"Generating sample {i + 1}/{test_sample_size}...")
-            verification_file = run_logprob_sample_openrouter(
-                openrouter_model, PROMPT, api_key, provider
-            )
-            if not verification_file:
-                print_error(
-                    f"Failed to generate verification data {i + 1}/{test_sample_size} from OpenRouter"
-                )
-                return 1
-            verification_files.append(verification_file)
+        print_info(f"Log file: {log_filename}")
+        print_info(f"OpenRouter Model: {openrouter_model}")
+        print_info(f"Local Model:      {local_model}")
+        print_info(f"Test Sample Size: {test_sample_size}")
+        if provider:
+            print_info(f"Provider:         {provider}")
 
-        print_success(f"Generated all {test_sample_size} samples from OpenRouter")
+        vllm_process = None
 
-        # Step 2: Start local vLLM server once for all verifications
-        vllm_process = start_vllm(local_model, LOCAL_PORT)
-        if not vllm_process:
-            print_error("Failed to start local vLLM server")
-            return 1
-
-        # Step 3: Verify all samples through the same vLLM instance
-        print_step(f"Verifying {len(verification_files)} samples")
-        passed = 0
-        failed = 0
-        uncertain = 0
-
-        for i, verification_file in enumerate(verification_files):
-            print_info(f"Verifying sample {i + 1}/{len(verification_files)}...")
-            result = run_logprob_verify(verification_file, LOCAL_ENDPOINT, local_model)
-
-            if result.returncode == 0:
-                passed += 1
-                print_success(f"Sample {i + 1}: PASSED")
-            elif result.returncode == 2:
-                uncertain += 1
-                print_error(f"Sample {i + 1}: UNCERTAIN")
-            else:
-                failed += 1
-                print_error(f"Sample {i + 1}: FAILED")
-
-        # Step 4: Report overall results
-        print_step("Overall Results for provider: " + provider)
-        print_info(f"Total samples:   {len(verification_files)}")
-        print_success(f"Passed:          {passed}")
-        print_error(f"Failed:          {failed}")
-        print_error(f"Uncertain:       {uncertain}")
-
-        success_rate = (passed / len(verification_files)) * 100 if verification_files else 0
-        print_info(f"Success rate:    {success_rate:.1f}%")
-
-        # Consider test successful if all samples passed
-        if passed == len(verification_files):
-            print_success("\n✓ All samples verified successfully!")
-            return 0
-        elif passed > 0:
-            print_error(f"\n✗ Only {passed}/{len(verification_files)} samples passed")
-            return 1
-        else:
-            print_error("\n✗ No samples passed verification")
-            return 1
-
-    except Exception as e:
-        print_error(f"Test failed with exception: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return 1
-
-    finally:
-        # Clean up
-        if vllm_process:
-            kill_vllm(vllm_process)
-
-        footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
-        print(footer)
-        log_to_file(footer.strip())
-
-        # Clean up logging handlers
         try:
-            root_logger.removeHandler(file_handler)
-            file_handler.close()
-        except (NameError, Exception):
-            pass  # Handler not set up or already closed
+            # Get OpenRouter API key
+            api_key = get_openrouter_api_key()
+            if not api_key:
+                return 1
 
-        # Close log file
-        if LOG_FILE:
-            LOG_FILE.close()
+            # Clean up old results
+            cleanup_old_results()
+
+            # Step 1: Generate all samples from OpenRouter first
+            print_step(f"Generating {test_sample_size} samples from OpenRouter")
+            verification_files = []
+            for i in range(test_sample_size):
+                print_info(f"Generating sample {i + 1}/{test_sample_size}...")
+                verification_file = run_logprob_sample_openrouter(
+                    openrouter_model, PROMPT, api_key, provider
+                )
+                if not verification_file:
+                    print_error(
+                        f"Failed to generate verification data {i + 1}/{test_sample_size} from OpenRouter"
+                    )
+                    return 1
+                verification_files.append(verification_file)
+
+            print_success(f"Generated all {test_sample_size} samples from OpenRouter")
+
+            # Step 2: Start local vLLM server once for all verifications
+            vllm_process = start_vllm(local_model, LOCAL_PORT)
+            if not vllm_process:
+                print_error("Failed to start local vLLM server")
+                return 1
+
+            # Step 3: Verify all samples through the same vLLM instance
+            print_step(f"Verifying {len(verification_files)} samples")
+            passed = 0
+            failed = 0
+            uncertain = 0
+
+            for i, verification_file in enumerate(verification_files):
+                print_info(f"Verifying sample {i + 1}/{len(verification_files)}...")
+                result = run_logprob_verify(verification_file, LOCAL_ENDPOINT, local_model)
+
+                if result.returncode == 0:
+                    passed += 1
+                    print_success(f"Sample {i + 1}: PASSED")
+                elif result.returncode == 2:
+                    uncertain += 1
+                    print_error(f"Sample {i + 1}: UNCERTAIN")
+                else:
+                    failed += 1
+                    print_error(f"Sample {i + 1}: FAILED")
+
+            # Step 4: Report overall results
+            print_step("Overall Results for provider: " + provider)
+            print_info(f"Total samples:   {len(verification_files)}")
+            print_success(f"Passed:          {passed}")
+            print_error(f"Failed:          {failed}")
+            print_error(f"Uncertain:       {uncertain}")
+
+            success_rate = (passed / len(verification_files)) * 100 if verification_files else 0
+            print_info(f"Success rate:    {success_rate:.1f}%")
+
+            # Consider test successful if all samples passed
+            if passed == len(verification_files):
+                print_success("\n✓ All samples verified successfully!")
+                return 0
+            elif passed > 0:
+                print_error(f"\n✗ Only {passed}/{len(verification_files)} samples passed")
+                return 1
+            else:
+                print_error("\n✗ No samples passed verification")
+                return 1
+
+        except Exception as e:
+            print_error(f"Test failed with exception: {e}")
+            import traceback
+
+            traceback.print_exc()
+            return 1
+
+        finally:
+            # Clean up
+            if vllm_process:
+                kill_vllm(vllm_process)
+
+            footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
+            print(footer)
+            log_to_file(footer.strip())
+
+            try:
+                root_logger.removeHandler(file_handler)
+            finally:
+                file_handler.close()
             print(f"Full log saved to: {log_filename}")
+            LOG_FILE = None
 
 
 if __name__ == "__main__":

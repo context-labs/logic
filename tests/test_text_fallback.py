@@ -6,10 +6,6 @@ This test verifies that the text-based fallback works when token IDs are not ava
 """
 
 import asyncio
-import json
-from pathlib import Path
-
-import pytest
 
 
 def test_extract_tokens_text_fallback():

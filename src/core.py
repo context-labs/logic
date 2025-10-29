@@ -262,10 +262,18 @@ class ResponseVerifier:
                 if len(test_reconstructed) <= len(response_text):
                     # Count how many leading characters match
                     test_match_len = sum(
-                        1 for a, b in zip(test_reconstructed, response_text) if a == b
+                        1
+                        for a, b in zip(
+                            test_reconstructed, response_text, strict=False
+                        )
+                        if a == b
                     )
                     current_match_len = sum(
-                        1 for a, b in zip(current_reconstructed, response_text) if a == b
+                        1
+                        for a, b in zip(
+                            current_reconstructed, response_text, strict=False
+                        )
+                        if a == b
                     )
 
                     if test_match_len >= current_match_len:
@@ -319,24 +327,22 @@ class ResponseVerifier:
                     found_idx = max(0, found_idx - prefix_length)
 
             # Check if this token is found but seems misaligned
-            if found_idx != -1:
-                # If this token equals the previous token and was found far from cursor,
-                # it might be a duplicate token bug
-                if (
-                    idx > 0
-                    and token == last_token
-                    and last_successful_span is not None
-                    and found_idx > cursor + len(cleaned) * 2  # Found much later than expected
-                ):
-                    # This looks like a duplicate - reuse previous span
-                    spans.append(last_successful_span)
-                    mismatches.append(idx)
-                    logger.debug(
-                        f"Token {idx} appears to be a duplicate of token {idx - 1}: {repr(token)}. "
-                        f"Expected near position {cursor}, found at {found_idx}. Reusing span {last_successful_span}."
-                    )
-                    # Don't advance cursor for duplicate tokens
-                    continue
+            if (
+                found_idx != -1
+                and idx > 0
+                and token == last_token
+                and last_successful_span is not None
+                and found_idx > cursor + len(cleaned) * 2  # Found much later than expected
+            ):
+                # This looks like a duplicate - reuse previous span
+                spans.append(last_successful_span)
+                mismatches.append(idx)
+                logger.debug(
+                    f"Token {idx} appears to be a duplicate of token {idx - 1}: {repr(token)}. "
+                    f"Expected near position {cursor}, found at {found_idx}. Reusing span {last_successful_span}."
+                )
+                # Don't advance cursor for duplicate tokens
+                continue
 
             if found_idx == -1:
                 # Check if this is a duplicate of the previous token (common API bug)
@@ -936,15 +942,6 @@ class ResponseVerifier:
                     char_position = token_char_spans[pos][0]
                 else:
                     char_position = len("".join(extracted_tokens[:pos]))
-
-                if (
-                    token_char_spans
-                    and pos < len(token_char_spans)
-                    and pos not in span_mismatch_set
-                ):
-                    _, char_end = token_char_spans[pos]
-                else:
-                    char_end = char_position + len(target_clean)
 
                 if response_content is not None:
                     context_prefix = response_content[:char_position]
