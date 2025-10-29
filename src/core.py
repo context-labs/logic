@@ -7,6 +7,7 @@ import logging
 import random
 import re
 import unicodedata
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -24,6 +25,129 @@ from .utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+_SPECIAL_TOKEN_NORMALIZATION_MAP = {
+    "Ġ": " ",
+    "▁": " ",
+    "Ċ": "\n",
+    "Ń": "\t",
+    "č": "\n",
+    "ĉ": "\t",
+}
+_LATIN_EXTENDED_START = ord("\u0100")
+_LATIN_EXTENDED_END = ord("\u024f")
+
+
+@dataclass
+class NormalizedTokenEntry:
+    """Container for a token string and its normalized form."""
+
+    raw: str
+    normalized: str
+    logprob: float
+    rank: int | None = None
+
+
+def _normalize_token_for_match(token: str) -> str:
+    """
+    Normalize a token string for text-based matching.
+
+    Handles tokenizer-specific whitespace markers, Unicode normalization, and
+    collapses repeated whitespace before lowercasing the string.
+    """
+    if not token:
+        return ""
+
+    normalized_chars: list[str] = []
+    for char in token:
+        replacement = _SPECIAL_TOKEN_NORMALIZATION_MAP.get(char)
+        if replacement is not None:
+            normalized_chars.append(replacement)
+            continue
+
+        codepoint = ord(char)
+        if _LATIN_EXTENDED_START <= codepoint <= _LATIN_EXTENDED_END:
+            decomposed = unicodedata.normalize("NFKD", char)
+            stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+            if stripped and stripped.isprintable():
+                normalized_chars.append(stripped)
+            continue
+
+        normalized_chars.append(char)
+
+    normalized = "".join(normalized_chars)
+    normalized = re.sub(r"\s+", " ", normalized)
+    return normalized.strip().lower()
+
+
+def _make_normalized_entry(
+    token: str | None,
+    logprob: float | None,
+    *,
+    rank: int | None = None,
+) -> NormalizedTokenEntry | None:
+    """Create a NormalizedTokenEntry if the token can be normalized."""
+    if token is None or logprob is None:
+        return None
+
+    normalized = _normalize_token_for_match(token)
+    if not normalized:
+        return None
+
+    return NormalizedTokenEntry(raw=token, normalized=normalized, logprob=logprob, rank=rank)
+
+
+def _build_best_candidate_map(
+    candidates: list[NormalizedTokenEntry],
+) -> dict[str, NormalizedTokenEntry]:
+    """
+    Reduce a list of candidates to the best (highest logprob) entry per normalized token.
+
+    When logprobs tie, prefer the candidate that appeared earlier (lower rank).
+    """
+    best: dict[str, NormalizedTokenEntry] = {}
+    for candidate in candidates:
+        existing = best.get(candidate.normalized)
+        if existing is None:
+            best[candidate.normalized] = candidate
+            continue
+
+        if candidate.logprob > existing.logprob:
+            best[candidate.normalized] = candidate
+            continue
+
+        if candidate.logprob == existing.logprob:
+            existing_rank = existing.rank if existing.rank is not None else float("inf")
+            candidate_rank = candidate.rank if candidate.rank is not None else float("inf")
+            if candidate_rank < existing_rank:
+                best[candidate.normalized] = candidate
+
+    return best
+
+
+def _unique_candidates_by_normalized(
+    candidates: list[NormalizedTokenEntry],
+) -> list[NormalizedTokenEntry]:
+    """Return candidates with unique normalized strings, preserving order."""
+    seen: set[str] = set()
+    unique: list[NormalizedTokenEntry] = []
+    for candidate in candidates:
+        if candidate.normalized in seen:
+            continue
+        seen.add(candidate.normalized)
+        unique.append(candidate)
+    return unique
+
+
+def _find_rank(candidates: list[NormalizedTokenEntry], normalized_token: str) -> int:
+    """Return the rank of the first candidate matching the normalized token."""
+    if not normalized_token:
+        return -1
+
+    for candidate in candidates:
+        if candidate.normalized == normalized_token:
+            return candidate.rank if candidate.rank is not None else -1
+    return -1
 
 
 class ResponseVerifier:
@@ -131,7 +255,9 @@ class ResponseVerifier:
 
         return token_strs, token_ids
 
-    def _rehydrate_compressed_logprobs(self, logprobs: dict[str, Any], skip_compression: bool = False) -> dict[str, Any]:
+    def _rehydrate_compressed_logprobs(
+        self, logprobs: dict[str, Any], skip_compression: bool = False
+    ) -> dict[str, Any]:
         """
         Compress and immediately decompress logprobs, returning a structure that
         preserves the original metadata but uses the canonical compressed values.
@@ -258,14 +384,18 @@ class ResponseVerifier:
                 text_so_far = response_content[:char_position]
             else:
                 # Fallback: use reconstructed if content seems too short
-                logger.warning(f"Character position {char_position} exceeds content length {len(response_content)}, using reconstructed text")
+                logger.warning(
+                    f"Character position {char_position} exceeds content length {len(response_content)}, using reconstructed text"
+                )
                 text_so_far = reconstructed_text
         elif use_text_matching or -1 in assistant_message_token_ids:
             # Text-based matching: use raw token strings
             text_so_far = "".join(assistant_message_tokens)
         else:
             # Token ID-based: decode token IDs to get the actual text
-            text_so_far = self.tokenizer.decode(assistant_message_token_ids, skip_special_tokens=False)
+            text_so_far = self.tokenizer.decode(
+                assistant_message_token_ids, skip_special_tokens=False
+            )
         assistant_message_object = {"role": "assistant", "content": text_so_far}
         messages.append(assistant_message_object)
 
@@ -358,72 +488,17 @@ class ResponseVerifier:
 
             # Check if target token is in predictions
             if use_text_matching or target_token_id == -1:
-                # Text-based matching with normalization
-                def normalize_for_comparison(s: str) -> str:
-                    """
-                    Normalize token string for comparison.
+                target_normalized = _normalize_token_for_match(target_token)
+                token_strs_normalized = [_normalize_token_for_match(s) for s in token_strs]
 
-                    This function handles:
-                    - Byte-level BPE tokens (GPT-2/Llama: Ġ, Ċ, Ń, etc.)
-                    - SentencePiece tokens (▁)
-                    - Unicode normalization for special characters
-                    - Whitespace normalization
-
-                    Returns lowercase, stripped token text for comparison.
-                    """
-                    if not s:
-                        return ""
-
-                    result = []
-                    for char in s:
-                        # Map common tokenizer-specific characters to their actual meaning
-                        if char == 'Ġ':  # GPT-2/Llama space marker (U+0120)
-                            result.append(' ')
-                        elif char == '▁':  # SentencePiece space marker (U+2581)
-                            result.append(' ')
-                        elif char == 'Ċ':  # GPT-2/Llama newline marker (U+010A)
-                            result.append('\n')
-                        elif char == 'Ń':  # GPT-2/Llama tab marker (U+0143)
-                            result.append('\t')
-                        elif char == 'č':  # Alternative newline representation (U+010D)
-                            result.append('\n')
-                        elif char == 'ĉ':  # Alternative tab representation (U+0109)
-                            result.append('\t')
-                        else:
-                            # For other characters in Latin Extended blocks (U+0100-U+024F)
-                            # that might be tokenizer symbols for control chars
-                            if '\u0100' <= char <= '\u024f':
-                                # Try Unicode normalization to get the base character
-                                normalized_char = unicodedata.normalize('NFKD', char)
-                                # Filter out combining diacritics
-                                normalized_char = ''.join(
-                                    c for c in normalized_char
-                                    if not unicodedata.combining(c)
-                                )
-                                # If it normalizes to printable ASCII, use it; otherwise skip
-                                if normalized_char and normalized_char.isprintable():
-                                    result.append(normalized_char)
-                                # Otherwise it's likely a control char encoding, so skip it
-                            else:
-                                # Keep the character as-is
-                                result.append(char)
-
-                    # Join the result
-                    normalized = ''.join(result)
-
-                    # Normalize whitespace: replace multiple spaces/newlines with single space
-                    normalized = re.sub(r'\s+', ' ', normalized)
-
-                    # Strip leading/trailing whitespace and lowercase
-                    normalized = normalized.strip().lower()
-
-                    return normalized
-
-                target_normalized = normalize_for_comparison(target_token)
-                token_strs_normalized = [normalize_for_comparison(s) for s in token_strs]
-
-                target_found = target_normalized in token_strs_normalized
-                target_idx = token_strs_normalized.index(target_normalized) if target_found else -1
+                if target_normalized:
+                    target_found = target_normalized in token_strs_normalized
+                    target_idx = (
+                        token_strs_normalized.index(target_normalized) if target_found else -1
+                    )
+                else:
+                    target_found = False
+                    target_idx = -1
 
                 if not target_found:
                     logger.warning(
@@ -587,7 +662,12 @@ class ResponseVerifier:
         async def throttled_predict(pos):
             async with semaphore:
                 return await self.predict_next_token_logprobs(
-                    request_messages, extracted_tokens, extracted_token_ids, pos, use_text_matching, response_content
+                    request_messages,
+                    extracted_tokens,
+                    extracted_token_ids,
+                    pos,
+                    use_text_matching,
+                    response_content,
                 )
 
         # Fetch fresh logprobs with throttling
@@ -660,224 +740,153 @@ class ResponseVerifier:
                 continue
 
             if use_text_matching:
-                # Text-based matching: match by token strings
-                original_token_strs = []
-                original_token_ids_for_strs = []
-                original_logprobs_for_strs = []
+                # Text-based matching: normalize both stored and fresh token strings
+                content_item = content_list[pos]
 
-                for top_logprob in top_logprobs_at_pos:
-                    token_str = top_logprob.get("token", "")
-                    if token_str:
-                        original_token_strs.append(token_str)
-                        # Use -1 as sentinel for missing token ID
-                        original_token_ids_for_strs.append(-1)
-                        original_logprobs_for_strs.append(top_logprob["logprob"])
+                original_candidates: list[NormalizedTokenEntry] = []
+                actual_entry = _make_normalized_entry(
+                    content_item.get("token"),
+                    content_item.get("logprob"),
+                    rank=0,
+                )
+                if actual_entry:
+                    original_candidates.append(actual_entry)
 
-                # Normalize token strings to handle different representations
-                def normalize_token_str(s: str) -> str:
-                    """
-                    Normalize token string by handling tokenizer-specific encoding characters.
+                for candidate_rank, top_logprob in enumerate(top_logprobs_at_pos, start=1):
+                    entry = _make_normalized_entry(
+                        top_logprob.get("token"),
+                        top_logprob.get("logprob"),
+                        rank=candidate_rank,
+                    )
+                    if entry:
+                        original_candidates.append(entry)
 
-                    This function handles:
-                    - Byte-level BPE tokens (GPT-2/Llama: Ġ, Ċ, Ń, etc.)
-                    - SentencePiece tokens (▁)
-                    - Unicode normalization for special characters
-                    - Whitespace normalization
+                fresh_candidates: list[NormalizedTokenEntry] = []
+                for candidate_rank, (token_str, logprob) in enumerate(
+                    zip(fresh_token_strs, fresh_logprobs, strict=False), start=1
+                ):
+                    entry = _make_normalized_entry(token_str, logprob, rank=candidate_rank)
+                    if entry:
+                        fresh_candidates.append(entry)
 
-                    Returns lowercase, stripped token text for comparison.
-                    """
-                    if not s:
-                        return ""
+                original_map = _build_best_candidate_map(original_candidates)
+                fresh_map = _build_best_candidate_map(fresh_candidates)
 
-                    result = []
-                    for char in s:
-                        # Map common tokenizer-specific characters to their actual meaning
-                        if char == 'Ġ':  # GPT-2/Llama space marker (U+0120)
-                            result.append(' ')
-                        elif char == '▁':  # SentencePiece space marker (U+2581)
-                            result.append(' ')
-                        elif char == 'Ċ':  # GPT-2/Llama newline marker (U+010A)
-                            result.append('\n')
-                        elif char == 'Ń':  # GPT-2/Llama tab marker (U+0143)
-                            result.append('\t')
-                        elif char == 'č':  # Alternative newline representation (U+010D)
-                            result.append('\n')
-                        elif char == 'ĉ':  # Alternative tab representation (U+0109)
-                            result.append('\t')
-                        else:
-                            # For other characters in Latin Extended blocks (U+0100-U+024F)
-                            # that might be tokenizer symbols for control chars
-                            if '\u0100' <= char <= '\u024f':
-                                # Try Unicode normalization to get the base character
-                                normalized_char = unicodedata.normalize('NFKD', char)
-                                # Filter out combining diacritics
-                                normalized_char = ''.join(
-                                    c for c in normalized_char
-                                    if not unicodedata.combining(c)
-                                )
-                                # If it normalizes to printable ASCII, use it; otherwise skip
-                                if normalized_char and normalized_char.isprintable():
-                                    result.append(normalized_char)
-                                # Otherwise it's likely a control char encoding, so skip it
-                            else:
-                                # Keep the character as-is
-                                result.append(char)
+                target_token_normalized = _normalize_token_for_match(extracted_tokens[pos])
+                target_rank_in_fresh = _find_rank(fresh_candidates, target_token_normalized)
+                target_in_fresh = target_rank_in_fresh != -1
 
-                    # Join the result
-                    normalized = ''.join(result)
+                if target_token_normalized and target_token_normalized not in original_map:
+                    fallback_entry = _make_normalized_entry(
+                        extracted_tokens[pos],
+                        content_item.get("logprob"),
+                        rank=0,
+                    )
+                    if fallback_entry:
+                        original_map[target_token_normalized] = fallback_entry
+                        original_candidates.insert(0, fallback_entry)
 
-                    # Normalize whitespace: replace multiple spaces/newlines with single space
-                    normalized = re.sub(r'\s+', ' ', normalized)
-
-                    # Strip leading/trailing whitespace and lowercase
-                    normalized = normalized.strip().lower()
-
-                    return normalized
-
-                def is_valid_token_for_comparison(token_str: str, normalized: str) -> bool:
-                    """
-                    Check if a token should be included in comparison.
-                    Filters out tokens that are empty or only whitespace after normalization.
-                    """
-                    # Skip empty tokens after normalization
-                    if not normalized or normalized.isspace():
-                        return False
-
-                    return True
-
-                # Normalize both original and fresh token strings, filtering out invalid ones
-                original_normalized_full = [normalize_token_str(s) for s in original_token_strs]
-                fresh_normalized_full = [normalize_token_str(s) for s in fresh_token_strs]
-
-                print(f"original_normalized_full: {original_normalized_full}")
-                print(f"fresh_normalized_full: {fresh_normalized_full}")
-
-                # Filter and create parallel lists
-                original_normalized = []
-                original_token_strs_filtered = []
-                original_logprobs_filtered = []
-                for token_str, norm, logprob in zip(original_token_strs, original_normalized_full, original_logprobs_for_strs, strict=False):
-                    if is_valid_token_for_comparison(token_str, norm):
-                        original_normalized.append(norm)
-                        original_token_strs_filtered.append(token_str)
-                        original_logprobs_filtered.append(logprob)
-
-                fresh_normalized = []
-                fresh_token_strs_filtered = []
-                fresh_logprobs_filtered = []
-                for token_str, norm, logprob in zip(fresh_token_strs, fresh_normalized_full, fresh_logprobs, strict=False):
-                    if is_valid_token_for_comparison(token_str, norm):
-                        fresh_normalized.append(norm)
-                        fresh_token_strs_filtered.append(token_str)
-                        fresh_logprobs_filtered.append(logprob)
-
-                # Use filtered lists for comparison
-                original_token_strs = original_token_strs_filtered
-                original_logprobs_for_strs = original_logprobs_filtered
-                fresh_token_strs = fresh_token_strs_filtered
-                fresh_logprobs = fresh_logprobs_filtered
-
-                # Create maps with normalized keys
-                original_map = {}
-                for norm_str, orig_str, logprob in zip(original_normalized, original_token_strs, original_logprobs_for_strs, strict=False):
-                    # Keep the first occurrence (highest logprob) if there are duplicates after normalization
-                    if norm_str not in original_map:
-                        original_map[norm_str] = (logprob, orig_str)
-
-                fresh_map = {}
-                for norm_str, fresh_str, logprob in zip(fresh_normalized, fresh_token_strs, fresh_logprobs, strict=False):
-                    if norm_str not in fresh_map:
-                        fresh_map[norm_str] = (logprob, fresh_str)
-
-                # Find common token strings (using normalized versions)
-                # We look at more tokens for overlap since text matching is more flexible
                 common_tokens = set(original_map.keys()) & set(fresh_map.keys())
 
-                # Check what the actual target token was in the original
-                target_token_normalized = normalize_token_str(extracted_tokens[pos])
-                target_in_fresh = target_token_normalized in fresh_map
-                target_rank_in_fresh = (
-                    fresh_normalized.index(target_token_normalized) + 1
-                    if target_in_fresh
-                    else -1
-                )
-
-                # Track target token statistics
-                target_token_stats["total_positions"] += 1
-                if target_in_fresh:
-                    target_token_stats["target_found_count"] += 1
-                    target_token_stats["target_ranks"].append(target_rank_in_fresh)
+                track_target = bool(target_token_normalized)
+                if track_target:
+                    target_token_stats["total_positions"] += 1
+                    if target_in_fresh:
+                        target_token_stats["target_found_count"] += 1
+                        target_token_stats["target_ranks"].append(target_rank_in_fresh)
+                    else:
+                        target_token_stats["target_missing_positions"].append(pos)
                 else:
+                    target_token_stats["total_positions"] += 1
                     target_token_stats["target_missing_positions"].append(pos)
 
-                # Log detailed comparison if overlap is low AND target token not found
-                # We're more lenient now - only warn if <3 matches AND target missing
-                # If target is found at reasonable rank (<=10), don't consider it problematic
-                is_problematic = len(common_tokens) < 3 or (not target_in_fresh or target_rank_in_fresh > 10)
+                def _common_sort_key(norm: str) -> tuple[int, float]:
+                    fresh_entry = fresh_map.get(norm)
+                    fresh_rank = (
+                        fresh_entry.rank
+                        if fresh_entry and fresh_entry.rank is not None
+                        else float("inf")
+                    )
+                    priority = 0 if norm == target_token_normalized else 1
+                    return (priority, fresh_rank)
+
+                sorted_common_tokens = sorted(common_tokens, key=_common_sort_key)
+                overlap_count = len(common_tokens)
+                overlap_denominator = min(len(original_map), len(fresh_map)) or 1
+                target_is_high_rank = (
+                    track_target and target_in_fresh and 0 < target_rank_in_fresh <= 10
+                )
+                is_problematic = overlap_count < 3 and not target_is_high_rank
 
                 if is_problematic:
-                    problematic_positions.append((pos, len(common_tokens)))
+                    problematic_positions.append((pos, overlap_count))
 
-                    # Show what we're comparing
                     logger.warning(
-                        f"\n{'='*60}\n"
-                        f"Position {pos}: Low token overlap - {len(common_tokens)}/{min(len(original_token_strs), len(fresh_token_strs))} tokens matched\n"
+                        f"\n{'=' * 60}\n"
+                        f"Position {pos}: Low token overlap - {overlap_count}/{overlap_denominator} tokens matched\n"
                         f"Target token: '{extracted_tokens[pos]}' (normalized: '{target_token_normalized}')\n"
                         f"Target in fresh predictions: {'Yes (rank ' + str(target_rank_in_fresh) + ')' if target_in_fresh else 'NO'}\n"
-                        f"{'='*60}"
+                        f"{'=' * 60}"
                     )
 
-                    # Show original top tokens (now showing top 10)
-                    logger.warning(f"Original top 10 tokens (normalized):")
-                    for i, (norm_str, orig_str) in enumerate(zip(original_normalized[:10], original_token_strs[:10], strict=False)):
-                        logprob_val = original_map.get(norm_str, (0.0, ""))[0]
-                        marker = " <- TARGET" if norm_str == target_token_normalized else ""
-                        logger.warning(f"  {i+1}. '{orig_str}' -> normalized: '{norm_str}' (logprob: {logprob_val:.3f}){marker}")
+                    logger.warning("Original top tokens (normalized):")
+                    for idx, candidate in enumerate(
+                        _unique_candidates_by_normalized(original_candidates)[:10], start=1
+                    ):
+                        marker = (
+                            " <- TARGET" if candidate.normalized == target_token_normalized else ""
+                        )
+                        logger.warning(
+                            f"  {idx}. '{candidate.raw}' -> normalized: '{candidate.normalized}' "
+                            f"(logprob: {candidate.logprob:.3f}){marker}"
+                        )
 
-                    # Show fresh top tokens (now showing top 10)
-                    logger.warning(f"Fresh prediction top 10 tokens (normalized):")
-                    for i, (norm_str, fresh_str) in enumerate(zip(fresh_normalized[:10], fresh_token_strs[:10], strict=False)):
-                        logprob_val = fresh_map.get(norm_str, (0.0, ""))[0]
-                        marker = " <- TARGET" if norm_str == target_token_normalized else ""
-                        logger.warning(f"  {i+1}. '{fresh_str}' -> normalized: '{norm_str}' (logprob: {logprob_val:.3f}){marker}")
+                    logger.warning("Fresh prediction top tokens (normalized):")
+                    for idx, candidate in enumerate(
+                        _unique_candidates_by_normalized(fresh_candidates)[:10], start=1
+                    ):
+                        marker = (
+                            " <- TARGET" if candidate.normalized == target_token_normalized else ""
+                        )
+                        logger.warning(
+                            f"  {idx}. '{candidate.raw}' -> normalized: '{candidate.normalized}' "
+                            f"(logprob: {candidate.logprob:.3f}){marker}"
+                        )
 
-                    # Show matches
-                    if common_tokens:
-                        logger.warning(f"Matched tokens: {list(common_tokens)[:10]}")
+                    if sorted_common_tokens:
+                        matched_preview = [
+                            f"'{original_map[norm].raw}' <-> '{fresh_map[norm].raw}' -> '{norm}'"
+                            for norm in sorted_common_tokens[:10]
+                        ]
+                        logger.warning(f"Matched tokens: {matched_preview}")
                     else:
                         logger.warning("NO TOKENS MATCHED!")
 
-                    # Show context
                     context_text = "".join(extracted_tokens[:pos])[-100:]
                     logger.warning(f"Context (last 100 chars): ...{context_text}")
-                    logger.warning(f"{'='*60}\n")
+                    logger.warning(f"{'=' * 60}\n")
 
-                # Create pairs for common tokens (limit to top 15 instead of 10)
-                # More tokens = better statistical coverage in text-only mode
-                for norm_token_str in list(common_tokens)[:15]:
-                    # Build compact context string
+                for norm_token_str in sorted_common_tokens[:15]:
+                    orig_entry = original_map[norm_token_str]
+                    fresh_entry = fresh_map[norm_token_str]
+
                     context_text = "".join(extracted_tokens[:pos])[-50:]
-
-                    orig_logprob, orig_str = original_map[norm_token_str]
-                    fresh_logprob, fresh_str = fresh_map[norm_token_str]
-
                     pair = LogProbPair(
                         position=pos,
-                        token_id=-1,  # No token ID in text-only mode
-                        token_str=norm_token_str,  # Use normalized string for consistency
-                        logprob1=orig_logprob,
-                        logprob2=fresh_logprob,
+                        token_id=-1,
+                        token_str=norm_token_str,
+                        logprob1=orig_entry.logprob,
+                        logprob2=fresh_entry.logprob,
                         context=context_text,
                     )
 
                     logprob_pairs.append(pair)
                     valid_pairs += 1
 
-                    diff = orig_logprob - fresh_logprob
+                    diff = orig_entry.logprob - fresh_entry.logprob
                     logger.debug(
-                        f"Token '{orig_str}' (normalized: '{norm_token_str}'): "
-                        f"orig={orig_logprob:.3f}, "
-                        f"fresh={fresh_logprob:.3f}, diff={diff:.3f}"
+                        f"Token '{orig_entry.raw}' <-> '{fresh_entry.raw}' (normalized: '{norm_token_str}'): "
+                        f"orig={orig_entry.logprob:.3f}, fresh={fresh_entry.logprob:.3f}, diff={diff:.3f}"
                     )
             else:
                 # Token ID-based matching (original behavior)
@@ -892,9 +901,7 @@ class ResponseVerifier:
                 target_token_id = extracted_token_ids[pos]
                 target_in_fresh = target_token_id in fresh_token_ids
                 target_rank_in_fresh = (
-                    fresh_token_ids.index(target_token_id) + 1
-                    if target_in_fresh
-                    else -1
+                    fresh_token_ids.index(target_token_id) + 1 if target_in_fresh else -1
                 )
 
                 # Track target token statistics
@@ -907,11 +914,15 @@ class ResponseVerifier:
 
                 # Log if overlap is low (relaxed from 15 to 10 for more lenient matching)
                 # But consider it acceptable if target token is found at reasonable rank
-                is_problematic = len(common_token_ids) < 10 and (not target_in_fresh or target_rank_in_fresh > 10)
+                is_problematic = len(common_token_ids) < 10 and (
+                    not target_in_fresh or target_rank_in_fresh > 10
+                )
 
                 if is_problematic:
                     problematic_positions.append((pos, len(common_token_ids)))
-                    target_status = f"rank {target_rank_in_fresh}" if target_in_fresh else "NOT FOUND"
+                    target_status = (
+                        f"rank {target_rank_in_fresh}" if target_in_fresh else "NOT FOUND"
+                    )
                     logger.warning(
                         f"Low token overlap at position {pos}: "
                         f"{len(common_token_ids)}/{len(original_token_ids)} tokens matched. "
@@ -959,7 +970,7 @@ class ResponseVerifier:
                 else 0
             )
 
-            logger.info(f"\n--- Target Token Statistics ---")
+            logger.info("\n--- Target Token Statistics ---")
             logger.info(
                 f"Target token found in fresh predictions: "
                 f"{target_token_stats['target_found_count']}/{target_token_stats['total_positions']} "
@@ -970,14 +981,14 @@ class ResponseVerifier:
                 logger.info(
                     f"Rank distribution: min={min(target_token_stats['target_ranks'])}, "
                     f"max={max(target_token_stats['target_ranks'])}, "
-                    f"median={sorted(target_token_stats['target_ranks'])[len(target_token_stats['target_ranks'])//2]}"
+                    f"median={sorted(target_token_stats['target_ranks'])[len(target_token_stats['target_ranks']) // 2]}"
                 )
             if target_token_stats["target_missing_positions"]:
                 logger.warning(
                     f"Target token missing at {len(target_token_stats['target_missing_positions'])} positions: "
                     f"{target_token_stats['target_missing_positions'][:5]}{'...' if len(target_token_stats['target_missing_positions']) > 5 else ''}"
                 )
-            logger.info(f"-------------------------------\n")
+            logger.info("-------------------------------\n")
 
         if problematic_positions:
             logger.warning(f"Found {len(problematic_positions)} positions with low token overlap")
@@ -1051,7 +1062,9 @@ class ResponseVerifier:
             KSTestResult object
         """
         # Sample logprobs
-        pairs = await self.sample_logprobs(request, logprobs, n_samples, min_verifiable_positions, response_content)
+        pairs = await self.sample_logprobs(
+            request, logprobs, n_samples, min_verifiable_positions, response_content
+        )
 
         if not pairs:
             raise InvalidLogprobsError("No valid logprob pairs could be generated for comparison")
