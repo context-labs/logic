@@ -682,6 +682,7 @@ class ResponseVerifier:
 
         token_char_spans: list[tuple[int, int]] | None = None
         span_mismatches: list[int] = []
+        span_mismatch_set: set[int] = set()
         if response_content and use_text_matching:
             token_char_spans, span_mismatches = self._compute_token_char_spans(
                 extracted_tokens, response_content
@@ -692,6 +693,15 @@ class ResponseVerifier:
                     len(span_mismatches),
                     span_mismatches[:10],
                 )
+                span_mismatch_set = set(span_mismatches)
+                mismatch_ratio = len(span_mismatches) / max(1, len(extracted_tokens))
+                if mismatch_ratio > 0.2:
+                    logger.warning(
+                        "High token-text mismatch ratio (%.1f%%). Falling back to reconstructed token text for context.",
+                        mismatch_ratio * 100,
+                    )
+                    token_char_spans = None
+                    span_mismatch_set.clear()
 
         if len(extracted_tokens) < 2:
             error_msg = f"Response too short for verification: only {len(extracted_tokens)} tokens extracted. "
@@ -821,12 +831,20 @@ class ResponseVerifier:
                 content_entry = content_list[pos] if pos < len(content_list) else {}
                 target_original_logprob = content_entry.get("logprob")
 
-                if token_char_spans and pos < len(token_char_spans):
+                if (
+                    token_char_spans
+                    and pos < len(token_char_spans)
+                    and pos not in span_mismatch_set
+                ):
                     char_position = token_char_spans[pos][0]
                 else:
                     char_position = len("".join(extracted_tokens[:pos]))
 
-                if token_char_spans and pos < len(token_char_spans):
+                if (
+                    token_char_spans
+                    and pos < len(token_char_spans)
+                    and pos not in span_mismatch_set
+                ):
                     _, char_end = token_char_spans[pos]
                 else:
                     char_end = char_position + len(target_clean)
@@ -934,8 +952,18 @@ class ResponseVerifier:
                     )
                     if logger.isEnabledFor(logging.INFO):
                         expected_slice = ""
-                        if response_content is not None and 0 <= char_position < len(response_content):
-                            expected_slice = response_content[char_position : char_position + 15]
+                        if (
+                            response_content is not None
+                            and token_char_spans
+                            and pos < len(token_char_spans)
+                            and pos not in span_mismatch_set
+                        ):
+                            expected_slice = response_content[
+                                char_position : min(char_position + 30, len(response_content))
+                            ]
+                        else:
+                            preview_tokens = extracted_tokens[pos : pos + 3]
+                            expected_slice = "".join(preview_tokens)[:30]
                         prior_tokens = extracted_tokens[max(0, pos - 3) : pos + 1]
                         logger.info(
                             "Position %d expected next text '%s' (char_index=%d) prior_tokens=%s",
