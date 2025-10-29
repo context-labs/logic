@@ -41,22 +41,28 @@ run_test() {
 }
 
 # Test 1: Success case (same model)
-run_test "Success Test (Same Model)" 0 \
+run_test "Success Test (Same Model: Qwen 1.5B)" 0 \
     python tests/integration/test_success.py || true
 
-# Test 2: Failure case - Qwen 1.5B vs Qwen 2.5 3B
+# Test 2: Success case (same model)
+run_test "Success Test (Same Model: Llama 3.2 3B)" 0 \
+    python tests/integration/test_success.py \
+    --sampling-model "meta-llama/llama-3.2-3b-instruct" \
+    --verifier-model "meta-llama/llama-3.2-3b-instruct" || true
+
+# Test 3: Failure case - Qwen 1.5B vs Qwen 2.5 3B
 run_test "Failure Test (Qwen 1.5B vs Qwen 2.5 3B)" 0 \
     python tests/integration/test_failure.py \
     --sampling-model "Qwen/Qwen2-1.5B-Instruct" \
     --verifier-model "Qwen/Qwen2.5-3B-Instruct" || true
 
-# Test 3: Failure case - Qwen vs Llama
+# Test 4: Failure case - Qwen vs Llama
 run_test "Failure Test (Qwen vs Llama)" 0 \
     python tests/integration/test_failure.py \
     --sampling-model "Qwen/Qwen2-1.5B-Instruct" \
     --verifier-model "meta-llama/Llama-3.1-8B-Instruct" || true
 
-# Test 4: Failure case - Mistral vs Qwen
+# Test 5: Failure case - Mistral vs Qwen
 run_test "Failure Test (Mistral vs Qwen)" 0 \
     python tests/integration/test_failure.py \
     --sampling-model "mistralai/Mistral-7B-Instruct-v0.3" \
