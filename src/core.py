@@ -153,37 +153,68 @@ class ResponseVerifier:
         return False
 
     @classmethod
+    def _make_text_alias_keys(cls, cleaned: str) -> set[str]:
+        """
+        Produce a set of alias keys for a cleaned token string so we can align tokens
+        across providers that normalize whitespace or punctuation differently.
+        """
+        if cleaned == "":
+            return {"__empty__"}
+
+        keys: set[str] = {f"text::{cleaned}"}
+
+        stripped = cleaned.strip()
+        if stripped:
+            keys.add(f"strip::{stripped}")
+            keys.add(f"lower::{stripped.lower()}")
+            compact = stripped.replace(" ", "")
+            if compact:
+                keys.add(f"compact::{compact}")
+
+        if cls._is_whitespace_only(cleaned):
+            newline_count = cleaned.count("\n")
+            keys.add(f"whitespace::{len(cleaned)}::{newline_count}")
+
+        if cls._is_punctuation_only(cleaned) and stripped:
+            keys.add(f"punct::{stripped}")
+
+        return keys
+
+    @classmethod
     def _build_text_candidate_map(
         cls, candidates: list[tuple[str, float]]
     ) -> dict[str, dict[str, Any]]:
         """
-        Build a mapping from normalized token strings to their best logprob data.
+        Build a mapping from alias keys to candidate token data for matching.
 
-        The normalization is intentionally lightweight: we only clean the token text
-        (handling provider-specific markers and newline normalization) and treat an
-        empty string as a distinct key. When multiple entries normalize to the same
-        text, we keep the one with the highest logprob to mirror how the provider
-        would bias toward that token.
+        Each candidate token may be referenced by multiple alias keys so that tokens
+        with equivalent surface forms (e.g., differing only by whitespace, casing,
+        or tokenizer markers) still align during verification.
         """
-        candidate_map: dict[str, dict[str, Any]] = {}
+        alias_map: dict[str, dict[str, Any]] = {}
 
         for token, logprob in candidates:
             if token is None or logprob is None:
                 continue
 
             cleaned = cls._clean_text_token(token)
-            key = cleaned if cleaned != "" else "__empty__"
+            primary_key = cleaned if cleaned != "" else "__empty__"
+            aliases = cls._make_text_alias_keys(cleaned)
+            aliases.add(primary_key)
 
-            existing = candidate_map.get(key)
-            if existing is None or float(logprob) > existing["logprob"]:
-                candidate_map[key] = {
-                    "token": token,
-                    "logprob": float(logprob),
-                    "clean": cleaned,
-                    "key": key,
-                }
+            entry = {
+                "token": token,
+                "logprob": float(logprob),
+                "clean": cleaned,
+                "primary": primary_key,
+            }
 
-        return candidate_map
+            for key in aliases:
+                existing = alias_map.get(key)
+                if existing is None or entry["logprob"] > existing["logprob"]:
+                    alias_map[key] = entry
+
+        return alias_map
 
     @staticmethod
     def _text_token_identifier(token: str) -> int:
@@ -818,6 +849,17 @@ class ResponseVerifier:
                         pos,
                         target_clean,
                     )
+                    if logger.isEnabledFor(logging.INFO):
+                        fresh_top_preview = [
+                            (self._clean_text_token(token), float(lp))
+                            for token, lp in fresh_candidates[:5]
+                        ]
+                        logger.info(
+                            "Position %d target '%s' missing; fresh top tokens: %s",
+                            pos,
+                            target_clean,
+                            fresh_top_preview,
+                        )
 
                 if not matches:
                     logger.warning(
@@ -833,11 +875,45 @@ class ResponseVerifier:
                     reverse=True,
                 )
 
+                processed_pair_keys: set[tuple[str, str]] = set()
+
+                if target_found and target_original_logprob is not None:
+                    original_target = original_map.get(target_key)
+                    fresh_target = fresh_map.get(target_key)
+                    if original_target and fresh_target:
+                        display_token = original_target["clean"] or original_target["token"] or "<EMPTY>"
+                        token_id_value = self._text_token_identifier(display_token)
+                        pair_key = (original_target["primary"], fresh_target["primary"])
+                        if pair_key not in processed_pair_keys:
+                            processed_pair_keys.add(pair_key)
+                            pair = LogProbPair(
+                                position=pos,
+                                token_id=token_id_value,
+                                token_str=display_token,
+                                logprob1=original_target["logprob"],
+                                logprob2=fresh_target["logprob"],
+                                context=context_text,
+                            )
+                            logprob_pairs.append(pair)
+                            valid_pairs += 1
+                            logger.debug(
+                                "Position %d target pair matched: '%s' orig=%.3f fresh=%.3f",
+                                pos,
+                                display_token,
+                                original_target["logprob"],
+                                fresh_target["logprob"],
+                            )
+
                 for key in sorted_matches[:15]:
                     original_entry = original_map.get(key)
                     fresh_entry = fresh_map.get(key)
                     if not original_entry or not fresh_entry:
                         continue
+
+                    pair_key = (original_entry["primary"], fresh_entry["primary"])
+                    if pair_key in processed_pair_keys:
+                        continue
+                    processed_pair_keys.add(pair_key)
 
                     raw_display = original_entry["token"]
                     display_token = original_entry["clean"] or raw_display or "<EMPTY>"
