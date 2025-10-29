@@ -19,7 +19,11 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from src.vllm_utils import kill_vllm_server, start_vllm_server
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from src.vllm_utils import kill_vllm_server, start_vllm_server  # noqa: E402
 
 # Default Configuration
 DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.1-8b-instruct"  # OpenRouter naming
