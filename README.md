@@ -59,52 +59,14 @@ uv run logprob-verify --help
 
 ## Quick Start
 
-You can run the verifier locally end-to-end with vLLM:
-
-### Setup a Local vLLM Server
+Run a full end-to-end test flow with successful and unsuccessful test cases:
 
 ```bash
-# Start server with a small model
-python -m vllm.entrypoints.openai.api_server \
-  --model Qwen/Qwen2-1.5B-Instruct \
-  --port 8000
-```
+# Download models for integration tests
+task download:models
 
-### Successful Verification
-
-```bash
-# Generate verification data
-uv run logprob-sample \
-  --endpoint http://localhost:8000/v1 \
-  --model Qwen/Qwen2-1.5B-Instruct \
-  --prompt "Explain quantum computing in simple terms"
-
-# Verify the response (should pass with same model)
-uv run logprob-verify \
-  -f .verification_results/verification_data_*.json \
-  --verifier-endpoint http://localhost:8000/v1 \
-  --verifier-model Qwen/Qwen2-1.5B-Instruct
-```
-
-### Failed Verification
-
-```bash
-# Generate data with one model
-uv run logprob-sample \
-  --endpoint http://localhost:8000/v1 \
-  --model Qwen/Qwen2-1.5B-Instruct \
-  --prompt "Explain quantum computing"
-
-# Switch to different model
-python -m vllm.entrypoints.openai.api_server \
-  --model meta-llama/Llama-3.1-8B-Instruct \
-  --port 8000
-
-# Verify with different model (should fail)
-uv run logprob-verify \
-  -f .verification_results/verification_data_*.json \
-  --verifier-endpoint http://localhost:8000/v1 \
-  --verifier-model meta-llama/Llama-3.1-8B-Instruct
+# Run end-to-end test with local vLLM server
+task test:integration
 ```
 
 ## How It Works
@@ -170,44 +132,52 @@ task update:deps              # Update dependencies
 
 Run `task --list` to see all available commands.
 
-### Integration Tests
+### Detailed Usage
 
-You can download the models used in the integration tests with the following command:
+### Setup a Local vLLM Server
 
 ```bash
-task download:models
+# Start server with a small model
+python -m vllm.entrypoints.openai.api_server \
+  --model Qwen/Qwen2-1.5B-Instruct \
+  --port 8000
 ```
 
-This will download the models to the Hugging Face cache directory.
-
-Run a full end-to-end test flow with successful and unsuccessful test cases:
+**Successful Verification**
 
 ```bash
-task test:integration
+# Generate verification data
+uv run logprob-sample \
+  --endpoint http://localhost:8000/v1 \
+  --model Qwen/Qwen2-1.5B-Instruct \
+  --prompt "Explain quantum computing in simple terms"
+
+# Verify the response (should pass with same model)
+uv run logprob-verify \
+  -f .verification_results/verification_data_*.json \
+  --verifier-endpoint http://localhost:8000/v1 \
+  --verifier-model Qwen/Qwen2-1.5B-Instruct
 ```
 
-You can also run the integration tests manually:
-
-**Test 1: Successful Verification (Same Model)**
+**Failed Verification**
 
 ```bash
-# Default: Qwen/Qwen2-1.5B-Instruct (~3GB download)
-python tests/integration/test_success.py
+# Generate data with one model
+uv run logprob-sample \
+  --endpoint http://localhost:8000/v1 \
+  --model Qwen/Qwen2-1.5B-Instruct \
+  --prompt "Explain quantum computing"
 
-# Custom model
-python tests/integration/test_success.py --sampling-model "Qwen/Qwen2.5-3B-Instruct"
-```
+# Switch to different model
+python -m vllm.entrypoints.openai.api_server \
+  --model meta-llama/Llama-3.1-8B-Instruct \
+  --port 8000
 
-**Test 2: Failed Verification (Different Models)**
-
-```bash
-# Default: Qwen2-1.5B vs Llama-3.1-8B (~19GB total)
-python tests/integration/test_failure.py
-
-# Custom models
-python tests/integration/test_failure.py \
-  --sampling-model "Qwen/Qwen2-1.5B-Instruct" \
-  --verifier-model "Qwen/Qwen2.5-3B-Instruct"
+# Verify with different model (should fail)
+uv run logprob-verify \
+  -f .verification_results/verification_data_*.json \
+  --verifier-endpoint http://localhost:8000/v1 \
+  --verifier-model meta-llama/Llama-3.1-8B-Instruct
 ```
 
 **Troubleshooting:**
