@@ -7,6 +7,22 @@ This test:
 2. Starts a local vLLM server with the same model
 3. Verifies the data using logprob-verify with the local model
 4. Asserts that verification passes (same_model_probability > 0.7)
+
+Example Usage:
+
+# Should pass
+python tests/providers/test_openrouter.py \
+  --openrouter-model "meta-llama/llama-3.1-8b-instruct" \
+  --local-model "meta-llama/llama-3.1-8b-instruct" \
+  --test-sample-size 15 \
+  --provider "Fireworks"
+
+# Should fail
+python tests/providers/test_openrouter.py \
+  --openrouter-model "meta-llama/llama-3.1-8b-instruct" \
+  --local-model "mistralai/Mistral-7B-Instruct-v0.3" \
+  --test-sample-size 15 \
+  --provider "InferenceNet"
 """
 
 import argparse
