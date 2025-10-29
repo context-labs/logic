@@ -229,9 +229,11 @@ async def test_sample_logprobs_roundtrip_compression(mock_verifier):
 
     verifier.extract_tokens_from_logprobs = AsyncMock(return_value=(["A", "B"], [101, 104]))
 
-    async def fake_predict(messages, extracted_tokens, extracted_ids, pos):
+    async def fake_predict(messages, extracted_tokens, extracted_ids, pos, use_text, response_text):
         assert pos == 1
-        return [104, 102], [-0.222, -0.5]
+        assert use_text is False
+        assert response_text is None
+        return [104, 102], [-0.222, -0.5], ["tok104", "tok102"]
 
     verifier.predict_next_token_logprobs = AsyncMock(side_effect=fake_predict)
 
@@ -296,9 +298,19 @@ async def test_sample_logprobs_text_matching(mock_verifier):
         response_content="Hello world",
     )
 
-    assert len(pairs) >= 1
-    target_pair = next((p for p in pairs if p.token_str == " world"), None)
-    assert target_pair is not None
-    assert target_pair.token_id < 0
-    assert target_pair.logprob1 == pytest.approx(-0.2, abs=1e-6)
-    assert target_pair.logprob2 == pytest.approx(-0.25, abs=1e-9)
+    assert len(pairs) >= 2
+
+    world_pair = next((p for p in pairs if p.token_str == " world"), None)
+    there_pair = next((p for p in pairs if p.token_str == " there"), None)
+
+    assert world_pair is not None
+    assert there_pair is not None
+
+    assert world_pair.token_id < 0
+    assert there_pair.token_id < 0
+
+    assert world_pair.logprob1 == pytest.approx(-0.2, abs=1e-6)
+    assert world_pair.logprob2 == pytest.approx(-0.25, abs=1e-9)
+
+    assert there_pair.logprob1 == pytest.approx(-0.7, abs=1e-6)
+    assert there_pair.logprob2 == pytest.approx(-0.8, abs=1e-9)

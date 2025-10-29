@@ -153,49 +153,17 @@ class ResponseVerifier:
         return False
 
     @classmethod
-    def _make_text_match_keys(cls, token: str, gold_token: str | None = None) -> set[str]:
-        """
-        Produce a set of canonical keys that can be used to align tokens between
-        original logprobs and fresh predictions.
-        """
-        cleaned = cls._clean_text_token(token)
-        keys: set[str] = set()
-
-        keys.add(f"raw::{cleaned}")
-
-        stripped = cleaned.strip()
-        if stripped:
-            keys.add(f"strip::{stripped}")
-
-        if cls._is_whitespace_only(cleaned):
-            # Include counts to differentiate spaces vs newlines, etc.
-            newline_count = cleaned.count("\n")
-            keys.add(f"whitespace::{len(cleaned)}::{newline_count}")
-
-        if cls._is_punctuation_only(cleaned):
-            keys.add(f"punct::{stripped}")
-
-        if gold_token:
-            gold_clean = cls._clean_text_token(gold_token)
-            if cls._soft_match_token(cleaned, gold_clean):
-                keys.add("__target__")
-            if cleaned and gold_clean.startswith(cleaned):
-                keys.add(f"gold_prefix::{cleaned}")
-            if cleaned and cleaned.startswith(gold_clean):
-                keys.add(f"gold_prefix::{gold_clean}")
-            if cleaned and gold_clean.endswith(cleaned):
-                keys.add(f"gold_suffix::{cleaned}")
-
-        return keys
-
-    @classmethod
     def _build_text_candidate_map(
-        cls,
-        candidates: list[tuple[str, float]],
-        gold_token: str | None = None,
+        cls, candidates: list[tuple[str, float]]
     ) -> dict[str, dict[str, Any]]:
         """
-        Build a mapping from canonical keys to candidate token data for matching.
+        Build a mapping from normalized token strings to their best logprob data.
+
+        The normalization is intentionally lightweight: we only clean the token text
+        (handling provider-specific markers and newline normalization) and treat an
+        empty string as a distinct key. When multiple entries normalize to the same
+        text, we keep the one with the highest logprob to mirror how the provider
+        would bias toward that token.
         """
         candidate_map: dict[str, dict[str, Any]] = {}
 
@@ -204,21 +172,16 @@ class ResponseVerifier:
                 continue
 
             cleaned = cls._clean_text_token(token)
-            keys = cls._make_text_match_keys(cleaned, gold_token)
-            if not keys:
-                continue
+            key = cleaned if cleaned != "" else "__empty__"
 
-            display_token = cleaned if cleaned != "" else repr(token)
-
-            for key in keys:
-                existing = candidate_map.get(key)
-                if existing is None or float(logprob) > existing["logprob"]:
-                    candidate_map[key] = {
-                        "token": display_token,
-                        "logprob": float(logprob),
-                        "raw": token,
-                        "clean": cleaned,
-                    }
+            existing = candidate_map.get(key)
+            if existing is None or float(logprob) > existing["logprob"]:
+                candidate_map[key] = {
+                    "token": token,
+                    "logprob": float(logprob),
+                    "clean": cleaned,
+                    "key": key,
+                }
 
         return candidate_map
 
@@ -753,20 +716,7 @@ class ResponseVerifier:
                 content_entry = content_list[pos] if pos < len(content_list) else {}
                 target_original_logprob = content_entry.get("logprob")
 
-                if target_original_logprob is None:
-                    logger.warning(f"Missing original logprob for target token at position {pos}")
-                    continue
-
                 char_position = len("".join(extracted_tokens[:pos]))
-                gold_piece = target_clean
-                if response_content:
-                    slice_len = max(len(target_clean), 1)
-                    if char_position < len(response_content):
-                        gold_piece = response_content[char_position : char_position + slice_len]
-                        if gold_piece == "":
-                            gold_piece = target_clean
-                gold_piece_clean = self._clean_text_token(gold_piece)
-
                 if response_content is not None:
                     context_prefix = response_content[:char_position]
                     context_text = context_prefix[-50:]
@@ -782,93 +732,120 @@ class ResponseVerifier:
                         continue
                     fresh_candidates.append((token_str, logprob_val))
 
-                target_found = False
-                target_rank_in_fresh = -1
-                fresh_target_logprob = None
-
-                for idx, (candidate_token, candidate_logprob) in enumerate(fresh_candidates):
-                    if self._soft_match_token(candidate_token, gold_piece_clean):
-                        target_found = True
-                        target_rank_in_fresh = idx + 1
-                        fresh_target_logprob = candidate_logprob
-                        break
-
-                target_token_stats["total_positions"] += 1
-                if target_found:
-                    target_token_stats["target_found_count"] += 1
-                    target_token_stats["target_ranks"].append(target_rank_in_fresh)
-                else:
-                    target_token_stats["target_missing_positions"].append(pos)
-
-                added_tokens: set[str] = set()
-                display_target = target_clean if target_clean else target_token
-
-                if target_found and fresh_target_logprob is not None:
-                    pair = LogProbPair(
-                        position=pos,
-                        token_id=self._text_token_identifier(display_target),
-                        token_str=display_target,
-                        logprob1=float(target_original_logprob),
-                        logprob2=float(fresh_target_logprob),
-                        context=context_text,
-                    )
-                    logprob_pairs.append(pair)
-                    valid_pairs += 1
-                    added_tokens.add(self._clean_text_token(display_target))
-                else:
-                    logger.warning(
-                        f"Target token '{display_target}' not found in fresh predictions at position {pos}"
+                if logger.isEnabledFor(logging.DEBUG):
+                    fresh_preview = [
+                        (self._clean_text_token(token), float(lp))
+                        for token, lp in fresh_candidates
+                    ]
+                    fresh_preview.sort(key=lambda item: item[1], reverse=True)
+                    logger.debug(
+                        "Position %d fresh candidates (top %d): %s",
+                        pos,
+                        min(len(fresh_preview), 10),
+                        fresh_preview[:10],
                     )
 
-                original_candidates: list[tuple[str, float]] = [
-                    (target_token, target_original_logprob)
-                ]
+                original_candidates: list[tuple[str, float]] = []
+                if target_token is not None and target_original_logprob is not None:
+                    original_candidates.append(
+                        (target_token, float(target_original_logprob))
+                    )
                 for top_logprob in top_logprobs_at_pos:
                     token_text = top_logprob.get("token")
                     top_logprob_value = top_logprob.get("logprob")
                     if token_text is None or top_logprob_value is None:
                         continue
-                    original_candidates.append((token_text, top_logprob_value))
+                    original_candidates.append((token_text, float(top_logprob_value)))
 
-                original_map = self._build_text_candidate_map(original_candidates, target_clean)
-                fresh_map = self._build_text_candidate_map(fresh_candidates, target_clean)
-
-                common_keys = set(original_map.keys()) & set(fresh_map.keys())
-                common_keys.discard("__target__")
-
-                target_status = f"rank {target_rank_in_fresh}" if target_found else "NOT FOUND"
-
-                is_problematic = len(common_keys) < 5 and (
-                    not target_found or target_rank_in_fresh > 10
-                )
-
-                if is_problematic:
-                    problematic_positions.append((pos, len(common_keys)))
+                if not original_candidates:
                     logger.warning(
-                        f"Low text-token overlap at position {pos}: "
-                        f"{len(common_keys)} overlapping keys. Target token: {target_status}"
+                        f"No original logprob candidates available at position {pos}"
+                    )
+                    problematic_positions.append((pos, 0))
+                    continue
+
+                original_map = self._build_text_candidate_map(original_candidates)
+                fresh_map = self._build_text_candidate_map(fresh_candidates)
+
+                if logger.isEnabledFor(logging.DEBUG):
+                    original_preview = [
+                        (entry["clean"], entry["logprob"])
+                        for entry in original_map.values()
+                    ]
+                    original_preview.sort(key=lambda item: item[1], reverse=True)
+                    logger.debug(
+                        "Position %d original candidates (top %d): %s",
+                        pos,
+                        min(len(original_preview), 10),
+                        original_preview[:10],
                     )
 
-                for key in list(common_keys)[:15]:
+                matches = set(original_map.keys()) & set(fresh_map.keys())
+
+                target_token_stats["total_positions"] += 1
+                target_key = target_clean if target_clean != "" else "__empty__"
+                target_rank_in_fresh = -1
+                target_found = target_key in matches
+
+                for idx, (candidate_token, _) in enumerate(fresh_candidates):
+                    cleaned_candidate = self._clean_text_token(candidate_token)
+                    candidate_key = cleaned_candidate if cleaned_candidate != "" else "__empty__"
+                    if candidate_key == target_key:
+                        target_found = True
+                        target_rank_in_fresh = idx + 1
+                        break
+
+                if target_found:
+                    target_token_stats["target_found_count"] += 1
+                    if target_rank_in_fresh > 0:
+                        target_token_stats["target_ranks"].append(target_rank_in_fresh)
+                        logger.debug(
+                            "Position %d target token '%s' matched at rank %d",
+                            pos,
+                            target_clean,
+                            target_rank_in_fresh,
+                        )
+                    else:
+                        logger.debug(
+                            "Position %d target token '%s' matched outside ranked predictions",
+                            pos,
+                            target_clean,
+                        )
+                else:
+                    target_token_stats["target_missing_positions"].append(pos)
+                    logger.debug(
+                        "Position %d target token '%s' missing from fresh candidates",
+                        pos,
+                        target_clean,
+                    )
+
+                if not matches:
+                    logger.warning(
+                        f"No overlapping text tokens at position {pos}. "
+                        f"Target token: {'found' if target_found else 'missing'}"
+                    )
+                    problematic_positions.append((pos, 0))
+                    continue
+
+                sorted_matches = sorted(
+                    matches,
+                    key=lambda key: fresh_map[key]["logprob"],
+                    reverse=True,
+                )
+
+                for key in sorted_matches[:15]:
                     original_entry = original_map.get(key)
                     fresh_entry = fresh_map.get(key)
                     if not original_entry or not fresh_entry:
                         continue
 
-                    display_token = original_entry["token"]
-                    canonical_display = self._clean_text_token(display_token)
-
-                    if canonical_display in added_tokens:
-                        continue
-
-                    if target_found and self._soft_match_token(canonical_display, target_clean):
-                        continue
-
-                    added_tokens.add(canonical_display)
+                    raw_display = original_entry["token"]
+                    display_token = original_entry["clean"] or raw_display or "<EMPTY>"
+                    token_id_value = self._text_token_identifier(display_token)
 
                     pair = LogProbPair(
                         position=pos,
-                        token_id=self._text_token_identifier(display_token),
+                        token_id=token_id_value,
                         token_str=display_token,
                         logprob1=original_entry["logprob"],
                         logprob2=fresh_entry["logprob"],
@@ -878,11 +855,42 @@ class ResponseVerifier:
                     logprob_pairs.append(pair)
                     valid_pairs += 1
 
+                    logger.debug(
+                        "Position %d matched token '%s': orig=%.3f fresh=%.3f",
+                        pos,
+                        display_token,
+                        original_entry["logprob"],
+                        fresh_entry["logprob"],
+                    )
+
                     diff = original_entry["logprob"] - fresh_entry["logprob"]
                     logger.debug(
                         f"Token '{display_token}': "
                         f"orig={original_entry['logprob']:.3f}, "
                         f"fresh={fresh_entry['logprob']:.3f}, diff={diff:.3f}"
+                    )
+
+                overlap_count = len(matches)
+                target_status = (
+                    f"rank {target_rank_in_fresh}"
+                    if target_found and target_rank_in_fresh > 0
+                    else ("found" if target_found else "NOT FOUND")
+                )
+
+                if overlap_count < 3 or not target_found or (
+                    target_rank_in_fresh > 10 and target_rank_in_fresh != -1
+                ):
+                    problematic_positions.append((pos, overlap_count))
+                    logger.warning(
+                        f"Low text-token overlap at position {pos}: "
+                        f"{overlap_count} matching strings. Target token: {target_status}"
+                    )
+                else:
+                    logger.info(
+                        "Position %d text-match summary: %d overlaps, target %s",
+                        pos,
+                        overlap_count,
+                        target_status,
                     )
             else:
                 # Token ID-based matching (original behavior)
