@@ -10,7 +10,9 @@ a verification model.
 import asyncio
 import json
 import logging
+import subprocess
 import sys
+import time
 
 import click
 
@@ -26,6 +28,78 @@ def setup_logging(verbose: bool):
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         datefmt="%H:%M:%S",
     )
+
+
+def start_vllm_server(model: str, port: int, verbose: bool = False):
+    """Start vLLM server and wait for it to be ready."""
+    import urllib.request
+
+    click.echo(f"\nStarting vLLM server with model {model} on port {port}...")
+
+    cmd = [
+        "python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        model,
+        "--port",
+        str(port),
+    ]
+
+    if verbose:
+        click.echo(f"Command: {' '.join(cmd)}")
+
+    process = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE if not verbose else None, stderr=subprocess.PIPE if not verbose else None, text=True
+    )
+
+    # Wait for server to be ready
+    max_attempts = 60
+    for i in range(max_attempts):
+        try:
+            urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
+            click.echo(f"vLLM server started successfully (PID: {process.pid})")
+            return process
+        except Exception:
+            if process.poll() is not None:
+                click.echo("Error: vLLM server process died during startup", err=True)
+                if not verbose:
+                    stdout, stderr = process.communicate()
+                    if stderr:
+                        click.echo(f"stderr: {stderr}", err=True)
+                sys.exit(1)
+
+            if i < max_attempts - 1:
+                if i == 0:
+                    click.echo("Waiting for vLLM server to start...", nl=False)
+                elif i % 5 == 0:
+                    click.echo(".", nl=False)
+                time.sleep(2)
+            else:
+                click.echo("\nError: vLLM server failed to start (timeout)", err=True)
+                process.terminate()
+                sys.exit(1)
+
+    return process
+
+
+def kill_vllm_server(process, verbose: bool = False):
+    """Kill vLLM server process."""
+    if process:
+        if verbose:
+            click.echo(f"\nStopping vLLM server (PID: {process.pid})...")
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+            if verbose:
+                click.echo("vLLM server stopped successfully")
+        except subprocess.TimeoutExpired:
+            if verbose:
+                click.echo("Force killing vLLM server...")
+            process.kill()
+            process.wait()
+            if verbose:
+                click.echo("vLLM server killed")
 
 
 @click.command()
@@ -79,6 +153,27 @@ def setup_logging(verbose: bool):
     default=True,
     help="Enable colored output (default: True)",
 )
+@click.option(
+    "--start-vllm",
+    is_flag=True,
+    help="Start vLLM server before verification (will wait for it to be ready)",
+)
+@click.option(
+    "--vllm-port",
+    type=int,
+    default=8000,
+    help="Port for vLLM server when using --start-vllm (default: 8000)",
+)
+@click.option(
+    "--kill-vllm-after",
+    is_flag=True,
+    help="Kill vLLM server after verification completes",
+)
+@click.option(
+    "--text-only-matching",
+    is_flag=True,
+    help="Use text-only matching instead of token IDs (required for OpenRouter and some providers)",
+)
 def cli(
     verification_file: str,
     verifier_endpoint: str,
@@ -89,6 +184,10 @@ def cli(
     output: str | None,
     verbose: bool,
     color: bool,
+    start_vllm: bool,
+    vllm_port: int,
+    kill_vllm_after: bool,
+    text_only_matching: bool,
 ):
     """
     Verify LLM responses by comparing log probability distributions.
@@ -130,162 +229,185 @@ def cli(
     else:
         GREEN = YELLOW = RED = BLUE = BOLD = RESET = ""
 
-    click.echo(f"{BOLD}=== Log Probability Verification ==={RESET}\n")
+    vllm_process = None
+    exit_code = 1
 
-    # Load verification data
-    click.echo(f"Loading verification data from: {verification_file}")
     try:
-        with open(verification_file) as f:
-            data = json.load(f)
-    except Exception as e:
-        click.echo(f"{RED}Error loading verification file: {e}{RESET}", err=True)
-        sys.exit(1)
+        # Start vLLM if requested
+        if start_vllm:
+            vllm_process = start_vllm_server(verifier_model, vllm_port, verbose)
 
-    # Extract components
-    try:
-        request = data.get("request", {})
-        response = data.get("response", {})
-        metadata = data.get("metadata", {})
+        click.echo(f"{BOLD}=== Log Probability Verification ==={RESET}\n")
 
-        # Handle both streaming and non-streaming formats
-        if "logprobs" in response:
-            logprobs = response["logprobs"]
-        elif "full_response" in response:
-            logprobs = response["full_response"]["choices"][0]["logprobs"]
-        else:
-            raise ValueError("No logprobs found in verification data")
-
-        original_model = request.get("model", metadata.get("model", "unknown"))
-
-        click.echo(f"{BLUE}Original model:{RESET} {original_model}")
-        click.echo(f"{BLUE}Verifier model:{RESET} {verifier_model}")
-        click.echo(f"{BLUE}Tokens in response:{RESET} {len(logprobs.get('content', []))}")
-        click.echo(f"{BLUE}Sampling positions:{RESET} {n_samples}\n")
-
-    except Exception as e:
-        click.echo(f"{RED}Error parsing verification data: {e}{RESET}", err=True)
-        sys.exit(1)
-
-    # Run verification
-    async def run_verification():
-        verifier = ResponseVerifier(
-            model_endpoint=verifier_endpoint,
-            model_name=verifier_model,
-            api_key=api_key,
-            max_concurrent_predictions=1,
-        )
-
+        # Load verification data
+        click.echo(f"Loading verification data from: {verification_file}")
         try:
-            click.echo("Starting verification...\n")
+            with open(verification_file) as f:
+                data = json.load(f)
+        except Exception as e:
+            click.echo(f"{RED}Error loading verification file: {e}{RESET}", err=True)
+            sys.exit(1)
 
-            result = await verifier.verify_response(
-                request=request,
-                logprobs=logprobs,
-                n_samples=n_samples,
-                min_verifiable_positions=min_verifiable,
+        # Extract components
+        try:
+            request = data.get("request", {})
+            response = data.get("response", {})
+            metadata = data.get("metadata", {})
+
+            # Handle both streaming and non-streaming formats
+            if "logprobs" in response:
+                logprobs = response["logprobs"]
+                response_content = response.get("content")  # Extract actual response text
+            elif "full_response" in response:
+                logprobs = response["full_response"]["choices"][0]["logprobs"]
+                response_content = response["full_response"]["choices"][0]["message"]["content"]
+            else:
+                raise ValueError("No logprobs found in verification data")
+
+            original_model = request.get("model", metadata.get("model", "unknown"))
+
+            click.echo(f"{BLUE}Original model:{RESET} {original_model}")
+            click.echo(f"{BLUE}Verifier model:{RESET} {verifier_model}")
+            click.echo(f"{BLUE}Tokens in response:{RESET} {len(logprobs.get('content', []))}")
+            click.echo(f"{BLUE}Sampling positions:{RESET} {n_samples}")
+            click.echo(f"{BLUE}Matching mode:{RESET} {'Text-only' if text_only_matching else 'Token ID-based (with text fallback)'}")
+            if response_content:
+                click.echo(f"{BLUE}Using actual response text for context{RESET}")
+            click.echo()
+
+        except Exception as e:
+            click.echo(f"{RED}Error parsing verification data: {e}{RESET}", err=True)
+            sys.exit(1)
+
+        # Run verification
+        async def run_verification():
+            verifier = ResponseVerifier(
+                model_endpoint=verifier_endpoint,
+                model_name=verifier_model,
+                api_key=api_key,
+                max_concurrent_predictions=1,
+                text_only_matching=text_only_matching,
             )
 
-            return result
+            try:
+                click.echo("Starting verification...\n")
 
-        except InvalidLogprobsError as e:
-            click.echo(f"{RED}Invalid logprobs: {e}{RESET}", err=True)
-            sys.exit(1)
-        except Exception as e:
-            click.echo(f"{RED}Verification failed: {e}{RESET}", err=True)
-            if verbose:
-                import traceback
+                result = await verifier.verify_response(
+                    request=request,
+                    logprobs=logprobs,
+                    n_samples=n_samples,
+                    min_verifiable_positions=min_verifiable,
+                    response_content=response_content,
+                )
 
-                traceback.print_exc()
-            sys.exit(1)
+                return result
 
-    # Run async verification
-    try:
-        result = asyncio.run(run_verification())
-    except KeyboardInterrupt:
-        click.echo(f"\n{YELLOW}Verification cancelled by user{RESET}")
-        sys.exit(130)
+            except InvalidLogprobsError as e:
+                click.echo(f"{RED}Invalid logprobs: {e}{RESET}", err=True)
+                sys.exit(1)
+            except Exception as e:
+                click.echo(f"{RED}Verification failed: {e}{RESET}", err=True)
+                if verbose:
+                    import traceback
 
-    # Display results
-    click.echo(f"{BOLD}=== Verification Results ==={RESET}\n")
+                    traceback.print_exc()
+                sys.exit(1)
 
-    prob = result.same_model_probability
-
-    # Determine verdict and color
-    if prob > 0.9:
-        verdict = f"{GREEN}✓ PASS{RESET}"
-        verdict_detail = "The responses are very likely from the same model."
-    elif prob > 0.7:
-        verdict = f"{GREEN}✓ LIKELY PASS{RESET}"
-        verdict_detail = "The responses are probably from the same model."
-    elif prob > 0.3:
-        verdict = f"{YELLOW}? UNCERTAIN{RESET}"
-        verdict_detail = "Cannot determine with confidence. Consider increasing --n-samples."
-    elif prob > 0.1:
-        verdict = f"{RED}✗ LIKELY FAIL{RESET}"
-        verdict_detail = "The responses are probably from different models."
-    else:
-        verdict = f"{RED}✗ FAIL{RESET}"
-        verdict_detail = "The responses are very likely from different models."
-
-    click.echo(f"{BOLD}Verdict:{RESET} {verdict}")
-    click.echo(f"{verdict_detail}\n")
-
-    click.echo(f"{BOLD}Statistical Metrics:{RESET}")
-    click.echo(f"  Same Model Probability: {prob:.4f}")
-    click.echo(f"  KS Test p-value:        {result.p_value:.4f}")
-    click.echo(f"  KS Statistic:           {result.statistic:.4f}")
-    click.echo(f"  Correlation:            {result.correlation:.4f}")
-    click.echo(f"  Mean Difference:        {result.mean_diff:.6f}")
-    click.echo(f"  Std Difference:         {result.std_diff:.6f}")
-    click.echo(f"  Max Abs Difference:     {result.max_abs_diff:.6f}")
-    click.echo(f"  Samples Compared:       {result.n_samples}")
-
-    click.echo(f"\n{BOLD}Interpretation Guide:{RESET}")
-    click.echo("  • same_model_probability > 0.9:  Strong evidence of same model")
-    click.echo("  • same_model_probability 0.7-0.9: Likely same model")
-    click.echo("  • same_model_probability 0.3-0.7: Uncertain, need more samples")
-    click.echo("  • same_model_probability < 0.3:  Likely different models")
-
-    # Save results if requested
-    if output:
-        output_data = {
-            "verification_file": str(verification_file),
-            "original_model": original_model,
-            "verifier_model": verifier_model,
-            "verifier_endpoint": verifier_endpoint,
-            "n_samples": n_samples,
-            "result": {
-                "same_model_probability": result.same_model_probability,
-                "p_value": result.p_value,
-                "statistic": result.statistic,
-                "n_samples": result.n_samples,
-                "mean_diff": result.mean_diff,
-                "std_diff": result.std_diff,
-                "max_abs_diff": result.max_abs_diff,
-                "correlation": result.correlation,
-                "correlation_p_value": result.correlation_p_value,
-            },
-            "verdict": verdict.replace(GREEN, "")
-            .replace(RED, "")
-            .replace(YELLOW, "")
-            .replace(RESET, "")
-            .strip(),
-        }
-
+        # Run async verification
         try:
-            with open(output, "w") as f:
-                json.dump(output_data, f, indent=2)
-            click.echo(f"\n{GREEN}✓ Results saved to: {output}{RESET}")
-        except Exception as e:
-            click.echo(f"\n{RED}Error saving results: {e}{RESET}", err=True)
+            result = asyncio.run(run_verification())
+        except KeyboardInterrupt:
+            click.echo(f"\n{YELLOW}Verification cancelled by user{RESET}")
+            sys.exit(130)
 
-    # Exit with appropriate code
-    if prob > 0.7:
-        sys.exit(0)  # Pass
-    elif prob > 0.3:
-        sys.exit(2)  # Uncertain
-    else:
-        sys.exit(1)  # Fail
+        # Display results
+        click.echo(f"{BOLD}=== Verification Results ==={RESET}\n")
+
+        prob = result.same_model_probability
+
+        # Determine verdict and color
+        if prob > 0.9:
+            verdict = f"{GREEN}✓ PASS{RESET}"
+            verdict_detail = "The responses are very likely from the same model."
+        elif prob > 0.7:
+            verdict = f"{GREEN}✓ LIKELY PASS{RESET}"
+            verdict_detail = "The responses are probably from the same model."
+        elif prob > 0.3:
+            verdict = f"{YELLOW}? UNCERTAIN{RESET}"
+            verdict_detail = "Cannot determine with confidence. Consider increasing --n-samples."
+        elif prob > 0.1:
+            verdict = f"{RED}✗ LIKELY FAIL{RESET}"
+            verdict_detail = "The responses are probably from different models."
+        else:
+            verdict = f"{RED}✗ FAIL{RESET}"
+            verdict_detail = "The responses are very likely from different models."
+
+        click.echo(f"{BOLD}Verdict:{RESET} {verdict}")
+        click.echo(f"{verdict_detail}\n")
+
+        click.echo(f"{BOLD}Statistical Metrics:{RESET}")
+        click.echo(f"  Same Model Probability: {prob:.4f}")
+        click.echo(f"  KS Test p-value:        {result.p_value:.4f}")
+        click.echo(f"  KS Statistic:           {result.statistic:.4f}")
+        click.echo(f"  Correlation:            {result.correlation:.4f}")
+        click.echo(f"  Mean Difference:        {result.mean_diff:.6f}")
+        click.echo(f"  Std Difference:         {result.std_diff:.6f}")
+        click.echo(f"  Max Abs Difference:     {result.max_abs_diff:.6f}")
+        click.echo(f"  Samples Compared:       {result.n_samples}")
+
+        click.echo(f"\n{BOLD}Interpretation Guide:{RESET}")
+        click.echo("  • same_model_probability > 0.9:  Strong evidence of same model")
+        click.echo("  • same_model_probability 0.7-0.9: Likely same model")
+        click.echo("  • same_model_probability 0.3-0.7: Uncertain, need more samples")
+        click.echo("  • same_model_probability < 0.3:  Likely different models")
+
+        # Save results if requested
+        if output:
+            output_data = {
+                "verification_file": str(verification_file),
+                "original_model": original_model,
+                "verifier_model": verifier_model,
+                "verifier_endpoint": verifier_endpoint,
+                "n_samples": n_samples,
+                "result": {
+                    "same_model_probability": result.same_model_probability,
+                    "p_value": result.p_value,
+                    "statistic": result.statistic,
+                    "n_samples": result.n_samples,
+                    "mean_diff": result.mean_diff,
+                    "std_diff": result.std_diff,
+                    "max_abs_diff": result.max_abs_diff,
+                    "correlation": result.correlation,
+                    "correlation_p_value": result.correlation_p_value,
+                },
+                "verdict": verdict.replace(GREEN, "")
+                .replace(RED, "")
+                .replace(YELLOW, "")
+                .replace(RESET, "")
+                .strip(),
+            }
+
+            try:
+                with open(output, "w") as f:
+                    json.dump(output_data, f, indent=2)
+                click.echo(f"\n{GREEN}✓ Results saved to: {output}{RESET}")
+            except Exception as e:
+                click.echo(f"\n{RED}Error saving results: {e}{RESET}", err=True)
+
+        # Set exit code based on result
+        if prob > 0.7:
+            exit_code = 0  # Pass
+        elif prob > 0.3:
+            exit_code = 2  # Uncertain
+        else:
+            exit_code = 1  # Fail
+
+    finally:
+        # Kill vLLM if requested
+        if kill_vllm_after and vllm_process:
+            kill_vllm_server(vllm_process, verbose)
+
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":

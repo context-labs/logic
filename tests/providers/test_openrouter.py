@@ -79,7 +79,7 @@ def get_openrouter_api_key():
     return api_key
 
 
-def run_logprob_sample_openrouter(openrouter_model, prompt, api_key):
+def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider=None):
     """Run logprob-sample with OpenRouter."""
     print_step("Running logprob-sample with OpenRouter")
 
@@ -96,12 +96,21 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key):
         "--prompt",
         prompt,
         "--no-stream",  # OpenRouter may not return logprobs in streaming mode
-        # Try WITH token IDs - OpenRouter might support return_tokens_as_token_ids
+        "--skip-token-ids",  # OpenRouter doesn't support return_tokens_as_token_ids
     ]
 
+    # Add provider if specified
+    if provider:
+        cmd.extend(["--provider", provider])
+
     print_info(f"OpenRouter Model: {openrouter_model}")
-    # cmd is: [uv, run, logprob-sample, --endpoint, URL, --model, MODEL, --api-key, KEY, --prompt, TEXT, --no-stream]
-    print_info(f"Command: {' '.join(cmd[:7])} --api-key <hidden> {' '.join(cmd[9:])}")
+    if provider:
+        print_info(f"Provider: {provider}")
+    # cmd is: [uv, run, logprob-sample, --endpoint, URL, --model, MODEL, --api-key, KEY, --prompt, TEXT, --no-stream, (--provider, PROVIDER)]
+    # Hide the API key in the command output
+    api_key_idx = cmd.index("--api-key")
+    cmd_display = cmd[:api_key_idx+1] + ["<hidden>"] + cmd[api_key_idx+2:]
+    print_info(f"Command: {' '.join(cmd_display)}")
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
@@ -237,6 +246,7 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
         verifier_endpoint,
         "--verifier-model",
         verifier_model,
+        "--text-only-matching",  # OpenRouter doesn't provide token IDs
     ]
 
     print_info(f"Local Verifier Model: {verifier_model}")
@@ -267,6 +277,16 @@ def parse_args():
         default=DEFAULT_LOCAL_MODEL,
         help=f"Model name for local vLLM (default: {DEFAULT_LOCAL_MODEL})",
     )
+    parser.add_argument(
+        "--test-sample-size",
+        type=int,
+        default=1,
+        help="Number of samples to generate and verify (default: 1)",
+    )
+    parser.add_argument(
+        "--provider",
+        help="Provider to use for OpenRouter (required if sample size > 1)",
+    )
     return parser.parse_args()
 
 
@@ -279,12 +299,23 @@ def main():
 
     openrouter_model = args.openrouter_model
     local_model = args.local_model
+    test_sample_size = args.test_sample_size
+    provider = args.provider
+
+    # Validate that provider is provided if sample size > 1
+    if test_sample_size > 1 and not provider:
+        print_error("--provider flag is required when --test-sample-size > 1")
+        print_info("This ensures all samples use the same provider for consistency")
+        return 1
 
     print(f"\n{'=' * 60}")
     print("Integration Test: OpenRouter Verification")
     print(f"{'=' * 60}")
     print_info(f"OpenRouter Model: {openrouter_model}")
     print_info(f"Local Model:      {local_model}")
+    print_info(f"Test Sample Size: {test_sample_size}")
+    if provider:
+        print_info(f"Provider:         {provider}")
 
     vllm_process = None
 
@@ -297,42 +328,64 @@ def main():
         # Clean up old results
         cleanup_old_results()
 
-        # Run logprob-sample with OpenRouter (no local vLLM needed yet)
-        verification_file = run_logprob_sample_openrouter(openrouter_model, PROMPT, api_key)
-        if not verification_file:
-            print_error("Failed to generate verification data from OpenRouter")
-            return 1
+        # Step 1: Generate all samples from OpenRouter first
+        print_step(f"Generating {test_sample_size} samples from OpenRouter")
+        verification_files = []
+        for i in range(test_sample_size):
+            print_info(f"Generating sample {i + 1}/{test_sample_size}...")
+            verification_file = run_logprob_sample_openrouter(openrouter_model, PROMPT, api_key, provider)
+            if not verification_file:
+                print_error(f"Failed to generate verification data {i + 1}/{test_sample_size} from OpenRouter")
+                return 1
+            verification_files.append(verification_file)
 
-        # Now start local vLLM server for verification
+        print_success(f"Generated all {test_sample_size} samples from OpenRouter")
+
+        # Step 2: Start local vLLM server once for all verifications
         vllm_process = start_vllm(local_model, LOCAL_PORT)
         if not vllm_process:
             print_error("Failed to start local vLLM server")
             return 1
 
-        # Run logprob-verify with local vLLM
-        result = run_logprob_verify(verification_file, LOCAL_ENDPOINT, local_model)
+        # Step 3: Verify all samples through the same vLLM instance
+        print_step(f"Verifying {len(verification_files)} samples")
+        passed = 0
+        failed = 0
+        uncertain = 0
 
-        # Check verification results
-        print_step("Checking verification results")
+        for i, verification_file in enumerate(verification_files):
+            print_info(f"Verifying sample {i + 1}/{len(verification_files)}...")
+            result = run_logprob_verify(verification_file, LOCAL_ENDPOINT, local_model)
 
-        # The verify command returns exit code 0 for pass, 1 for fail, 2 for uncertain
-        if result.returncode == 0:
-            print_success("Verification PASSED (exit code 0)")
-            print_success("OpenRouter response verified successfully against local model!")
-            print_success("Test completed successfully!")
+            if result.returncode == 0:
+                passed += 1
+                print_success(f"Sample {i + 1}: PASSED")
+            elif result.returncode == 2:
+                uncertain += 1
+                print_error(f"Sample {i + 1}: UNCERTAIN")
+            else:
+                failed += 1
+                print_error(f"Sample {i + 1}: FAILED")
+
+        # Step 4: Report overall results
+        print_step("Overall Results for provider: " + provider)
+        print_info(f"Total samples:   {len(verification_files)}")
+        print_success(f"Passed:          {passed}")
+        print_error(f"Failed:          {failed}")
+        print_error(f"Uncertain:       {uncertain}")
+
+        success_rate = (passed / len(verification_files)) * 100 if verification_files else 0
+        print_info(f"Success rate:    {success_rate:.1f}%")
+
+        # Consider test successful if all samples passed
+        if passed == len(verification_files):
+            print_success("\n✓ All samples verified successfully!")
             return 0
-        elif result.returncode == 2:
-            print_error("Verification UNCERTAIN (exit code 2)")
-            print_error("The models might be slightly different or need more samples.")
-            print_info("This could happen if OpenRouter uses a different variant of the model.")
+        elif passed > 0:
+            print_error(f"\n✗ Only {passed}/{len(verification_files)} samples passed")
             return 1
         else:
-            print_error(f"Verification FAILED (exit code {result.returncode})")
-            print_error("Expected: PASS (same model should verify successfully)")
-            print_info("This could indicate:")
-            print_info("  - Model versions differ between OpenRouter and local")
-            print_info("  - Model naming mismatch")
-            print_info("  - Model quantization differences")
+            print_error("\n✗ No samples passed verification")
             return 1
 
     except Exception as e:

@@ -60,9 +60,9 @@ from openai import OpenAI
 )
 @click.option(
     "--top-logprobs",
-    default=20,
+    default=5,
     type=int,
-    help="Number of top log probabilities to return (default: 20)",
+    help="Number of top log probabilities to return (default: 5)",
 )
 @click.option(
     "--stream/--no-stream",
@@ -74,6 +74,10 @@ from openai import OpenAI
     is_flag=True,
     default=False,
     help="Skip requesting token IDs (for APIs that don't support return_tokens_as_token_ids)",
+)
+@click.option(
+    "--provider",
+    help="Provider to use for OpenRouter (e.g., Fireworks, Together, etc.)",
 )
 def cli(
     endpoint: str,
@@ -87,6 +91,7 @@ def cli(
     top_logprobs: int,
     stream: bool,
     skip_token_ids: bool,
+    provider: str | None,
 ):
     """
     Generate verification data by querying an LLM API with logprob support.
@@ -155,12 +160,10 @@ def cli(
 
     # OpenRouter-specific parameters
     if "openrouter" in endpoint.lower():
-        extra_body = {
-            "provider": {
-                # "only": ["Fireworks"],
-                "require_parameters": True,
-            }
-        }
+        provider_config = {"require_parameters": True}
+        if provider:
+            provider_config["only"] = [provider]
+        extra_body = {"provider": provider_config}
     else:
         extra_body = {}
 
@@ -171,6 +174,8 @@ def cli(
     request_data["extra_body"] = extra_body
 
     click.echo(f"Querying model: {model}")
+    if provider:
+        click.echo(f"Provider: {provider}")
     click.echo(f"Messages: {len(messages)} message(s)")
 
     try:

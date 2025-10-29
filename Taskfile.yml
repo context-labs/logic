@@ -105,3 +105,10 @@ tasks:
         echo "";
         echo "✓ All CI checks passed!";
 
+  kill:vllm:
+    desc: Kill all running vLLM processes
+    cmds:
+      - |
+        echo "==> Killing vLLM processes";
+        pkill -9 -fi vllm
+
