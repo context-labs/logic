@@ -40,12 +40,13 @@ _LATIN_EXTENDED_END = ord("\u024f")
 
 @dataclass
 class NormalizedTokenEntry:
-    """Container for a token string and its normalized form."""
+    """Container for token metadata used in text-only matching."""
 
     raw: str
     normalized: str
     logprob: float
     rank: int | None = None
+    token_id: int | None = None
 
 
 def _normalize_token_for_match(token: str) -> str:
@@ -85,44 +86,59 @@ def _make_normalized_entry(
     logprob: float | None,
     *,
     rank: int | None = None,
+    token_id: int | None = None,
 ) -> NormalizedTokenEntry | None:
     """Create a NormalizedTokenEntry if the token can be normalized."""
     if token is None or logprob is None:
         return None
 
     normalized = _normalize_token_for_match(token)
-    if not normalized:
-        return None
+    return NormalizedTokenEntry(
+        raw=token,
+        normalized=normalized,
+        logprob=logprob,
+        rank=rank,
+        token_id=token_id,
+    )
 
-    return NormalizedTokenEntry(raw=token, normalized=normalized, logprob=logprob, rank=rank)
+
+def _select_best(
+    current: NormalizedTokenEntry | None,
+    candidate: NormalizedTokenEntry,
+) -> NormalizedTokenEntry:
+    """Pick the better candidate based on logprob and rank."""
+    if current is None:
+        return candidate
+
+    if candidate.logprob > current.logprob:
+        return candidate
+
+    current_rank = current.rank if current.rank is not None else float("inf")
+    candidate_rank = candidate.rank if candidate.rank is not None else float("inf")
+    if candidate.logprob == current.logprob and candidate_rank < current_rank:
+        return candidate
+
+    return current
 
 
-def _build_best_candidate_map(
+def _build_best_candidate_maps(
     candidates: list[NormalizedTokenEntry],
-) -> dict[str, NormalizedTokenEntry]:
+) -> tuple[dict[str, NormalizedTokenEntry], dict[int, NormalizedTokenEntry]]:
     """
-    Reduce a list of candidates to the best (highest logprob) entry per normalized token.
+    Produce maps keyed by normalized string and token ID (when available).
+    """
+    by_norm: dict[str, NormalizedTokenEntry] = {}
+    by_id: dict[int, NormalizedTokenEntry] = {}
 
-    When logprobs tie, prefer the candidate that appeared earlier (lower rank).
-    """
-    best: dict[str, NormalizedTokenEntry] = {}
     for candidate in candidates:
-        existing = best.get(candidate.normalized)
-        if existing is None:
-            best[candidate.normalized] = candidate
-            continue
+        key = candidate.normalized or candidate.raw
+        if key:
+            by_norm[key] = _select_best(by_norm.get(key), candidate)
 
-        if candidate.logprob > existing.logprob:
-            best[candidate.normalized] = candidate
-            continue
+        if candidate.token_id is not None:
+            by_id[candidate.token_id] = _select_best(by_id.get(candidate.token_id), candidate)
 
-        if candidate.logprob == existing.logprob:
-            existing_rank = existing.rank if existing.rank is not None else float("inf")
-            candidate_rank = candidate.rank if candidate.rank is not None else float("inf")
-            if candidate_rank < existing_rank:
-                best[candidate.normalized] = candidate
-
-    return best
+    return by_norm, by_id
 
 
 def _unique_candidates_by_normalized(
@@ -132,22 +148,63 @@ def _unique_candidates_by_normalized(
     seen: set[str] = set()
     unique: list[NormalizedTokenEntry] = []
     for candidate in candidates:
-        if candidate.normalized in seen:
+        key = candidate.normalized or candidate.raw
+        if key in seen:
             continue
-        seen.add(candidate.normalized)
+        seen.add(key)
         unique.append(candidate)
     return unique
 
 
-def _find_rank(candidates: list[NormalizedTokenEntry], normalized_token: str) -> int:
-    """Return the rank of the first candidate matching the normalized token."""
-    if not normalized_token:
+def _candidate_key(entry: NormalizedTokenEntry) -> str:
+    """Return the canonical comparison key for a candidate."""
+    return entry.normalized or entry.raw
+
+
+def _find_rank(candidates: list[NormalizedTokenEntry], key: str) -> int:
+    """Return the rank of the first candidate matching the provided key."""
+    if not key:
         return -1
 
     for candidate in candidates:
-        if candidate.normalized == normalized_token:
+        if _candidate_key(candidate) == key:
             return candidate.rank if candidate.rank is not None else -1
     return -1
+
+
+def _find_rank_by_id(candidates: list[NormalizedTokenEntry], token_id: int) -> int:
+    """Return the rank of the first candidate with the given token ID."""
+    if token_id is None:
+        return -1
+
+    for candidate in candidates:
+        if candidate.token_id == token_id:
+            return candidate.rank if candidate.rank is not None else -1
+    return -1
+
+
+def _infer_token_id_from_text(tokenizer: AutoTokenizer, token_str: str) -> int | None:
+    """
+    Attempt to infer a token ID for a raw token string using the tokenizer.
+
+    If the tokenizer splits the input into multiple pieces, return None because
+    we cannot determine a unique token ID for the logprob entry.
+    """
+    if not token_str:
+        return None
+
+    try:
+        token_pieces = tokenizer.tokenize(token_str)
+    except Exception:
+        return None
+
+    if len(token_pieces) != 1:
+        return None
+
+    try:
+        return tokenizer.convert_tokens_to_ids(token_pieces[0])
+    except Exception:
+        return None
 
 
 class ResponseVerifier:
@@ -568,6 +625,11 @@ class ResponseVerifier:
             extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(
                 logprobs, text_only_fallback=True
             )
+            inferred_ids: list[int] = []
+            for token_str in extracted_tokens:
+                inferred_id = _infer_token_id_from_text(self.tokenizer, token_str)
+                inferred_ids.append(inferred_id if inferred_id is not None else -1)
+            extracted_token_ids = inferred_ids
         else:
             # Try token ID-based matching first
             extracted_tokens, extracted_token_ids = await self.extract_tokens_from_logprobs(
@@ -740,7 +802,6 @@ class ResponseVerifier:
                 continue
 
             if use_text_matching:
-                # Text-based matching: normalize both stored and fresh token strings
                 content_item = content_list[pos]
 
                 original_candidates: list[NormalizedTokenEntry] = []
@@ -748,8 +809,12 @@ class ResponseVerifier:
                     content_item.get("token"),
                     content_item.get("logprob"),
                     rank=0,
+                    token_id=content_item.get("token_id"),
                 )
                 if actual_entry:
+                    if actual_entry.token_id is None:
+                        inferred_id = _infer_token_id_from_text(self.tokenizer, actual_entry.raw)
+                        actual_entry.token_id = inferred_id
                     original_candidates.append(actual_entry)
 
                 for candidate_rank, top_logprob in enumerate(top_logprobs_at_pos, start=1):
@@ -757,38 +822,85 @@ class ResponseVerifier:
                         top_logprob.get("token"),
                         top_logprob.get("logprob"),
                         rank=candidate_rank,
+                        token_id=top_logprob.get("token_id"),
                     )
                     if entry:
+                        if entry.token_id is None:
+                            inferred_id = _infer_token_id_from_text(self.tokenizer, entry.raw)
+                            entry.token_id = inferred_id
                         original_candidates.append(entry)
 
                 fresh_candidates: list[NormalizedTokenEntry] = []
                 for candidate_rank, (token_str, logprob) in enumerate(
                     zip(fresh_token_strs, fresh_logprobs, strict=False), start=1
                 ):
-                    entry = _make_normalized_entry(token_str, logprob, rank=candidate_rank)
+                    token_id = None
+                    if candidate_rank - 1 < len(fresh_token_ids):
+                        maybe_id = fresh_token_ids[candidate_rank - 1]
+                        if isinstance(maybe_id, int):
+                            token_id = maybe_id
+
+                    entry = _make_normalized_entry(
+                        token_str,
+                        logprob,
+                        rank=candidate_rank,
+                        token_id=token_id,
+                    )
                     if entry:
+                        if entry.token_id is None:
+                            inferred_id = _infer_token_id_from_text(self.tokenizer, entry.raw)
+                            entry.token_id = inferred_id
                         fresh_candidates.append(entry)
 
-                original_map = _build_best_candidate_map(original_candidates)
-                fresh_map = _build_best_candidate_map(fresh_candidates)
+                original_norm_map, original_id_map = _build_best_candidate_maps(original_candidates)
+                fresh_norm_map, fresh_id_map = _build_best_candidate_maps(fresh_candidates)
 
-                target_token_normalized = _normalize_token_for_match(extracted_tokens[pos])
-                target_rank_in_fresh = _find_rank(fresh_candidates, target_token_normalized)
-                target_in_fresh = target_rank_in_fresh != -1
+                target_token_text = extracted_tokens[pos]
+                target_token_normalized = _normalize_token_for_match(target_token_text)
+                target_token_id = extracted_token_ids[pos] if pos < len(extracted_token_ids) else -1
+                target_key = target_token_normalized or target_token_text
 
-                if target_token_normalized and target_token_normalized not in original_map:
-                    fallback_entry = _make_normalized_entry(
-                        extracted_tokens[pos],
-                        content_item.get("logprob"),
-                        rank=0,
-                    )
-                    if fallback_entry:
-                        original_map[target_token_normalized] = fallback_entry
-                        original_candidates.insert(0, fallback_entry)
+                target_rank_in_fresh = -1
+                target_in_fresh = False
+                if isinstance(target_token_id, int) and target_token_id != -1:
+                    target_rank_in_fresh = _find_rank_by_id(fresh_candidates, target_token_id)
+                    target_in_fresh = target_rank_in_fresh != -1
 
-                common_tokens = set(original_map.keys()) & set(fresh_map.keys())
+                if not target_in_fresh and target_key:
+                    target_rank_in_fresh = _find_rank(fresh_candidates, target_key)
+                    target_in_fresh = target_rank_in_fresh != -1
 
-                track_target = bool(target_token_normalized)
+                if target_key:
+                    need_fallback = False
+                    if target_token_id != -1:
+                        need_fallback = target_token_id not in original_id_map
+                    else:
+                        need_fallback = target_key not in original_norm_map
+
+                    if need_fallback:
+                        fallback_entry = _make_normalized_entry(
+                            target_token_text,
+                            content_item.get("logprob"),
+                            rank=0,
+                            token_id=target_token_id if target_token_id != -1 else None,
+                        )
+                        if fallback_entry:
+                            if fallback_entry.token_id is None:
+                                inferred_id = _infer_token_id_from_text(
+                                    self.tokenizer, fallback_entry.raw
+                                )
+                                fallback_entry.token_id = inferred_id
+                            original_candidates.insert(0, fallback_entry)
+                            key = _candidate_key(fallback_entry)
+                            if key:
+                                original_norm_map[key] = fallback_entry
+                            if fallback_entry.token_id is not None:
+                                original_id_map[fallback_entry.token_id] = fallback_entry
+
+                common_ids = set(original_id_map.keys()) & set(fresh_id_map.keys())
+                common_norms = set(original_norm_map.keys()) & set(fresh_norm_map.keys())
+
+                track_target = bool(target_key)
                 if track_target:
                     target_token_stats["total_positions"] += 1
                     if target_in_fresh:
@@ -800,19 +912,31 @@ class ResponseVerifier:
                     target_token_stats["total_positions"] += 1
                     target_token_stats["target_missing_positions"].append(pos)
 
-                def _common_sort_key(norm: str) -> tuple[int, float]:
-                    fresh_entry = fresh_map.get(norm)
+                def _common_norm_sort_key(norm: str) -> tuple[int, float]:
+                    fresh_entry = fresh_norm_map.get(norm)
                     fresh_rank = (
                         fresh_entry.rank
                         if fresh_entry and fresh_entry.rank is not None
                         else float("inf")
                     )
-                    priority = 0 if norm == target_token_normalized else 1
+                    priority = 0 if norm == target_key else 1
                     return (priority, fresh_rank)
 
-                sorted_common_tokens = sorted(common_tokens, key=_common_sort_key)
-                overlap_count = len(common_tokens)
-                overlap_denominator = min(len(original_map), len(fresh_map)) or 1
+                def _common_id_sort_key(token_id: int) -> tuple[int, float]:
+                    fresh_entry = fresh_id_map.get(token_id)
+                    fresh_rank = (
+                        fresh_entry.rank
+                        if fresh_entry and fresh_entry.rank is not None
+                        else float("inf")
+                    )
+                    priority = 0 if token_id == target_token_id else 1
+                    return (priority, fresh_rank)
+
+                sorted_common_norms = sorted(common_norms, key=_common_norm_sort_key)
+                sorted_common_ids = sorted(common_ids, key=_common_id_sort_key)
+
+                overlap_count = len(common_ids) + len(common_norms)
+                overlap_denominator = max(len(original_candidates), len(fresh_candidates), 1)
                 target_is_high_rank = (
                     track_target and target_in_fresh and 0 < target_rank_in_fresh <= 10
                 )
@@ -824,7 +948,7 @@ class ResponseVerifier:
                     logger.warning(
                         f"\n{'=' * 60}\n"
                         f"Position {pos}: Low token overlap - {overlap_count}/{overlap_denominator} tokens matched\n"
-                        f"Target token: '{extracted_tokens[pos]}' (normalized: '{target_token_normalized}')\n"
+                        f"Target token: '{target_token_text}' (normalized: '{target_token_normalized}')\n"
                         f"Target in fresh predictions: {'Yes (rank ' + str(target_rank_in_fresh) + ')' if target_in_fresh else 'NO'}\n"
                         f"{'=' * 60}"
                     )
@@ -833,32 +957,48 @@ class ResponseVerifier:
                     for idx, candidate in enumerate(
                         _unique_candidates_by_normalized(original_candidates)[:10], start=1
                     ):
-                        marker = (
-                            " <- TARGET" if candidate.normalized == target_token_normalized else ""
-                        )
+                        marker = ""
+                        key = _candidate_key(candidate)
+                        if key == target_key or (
+                            target_token_id != -1 and candidate.token_id == target_token_id
+                        ):
+                            marker = " <- TARGET"
                         logger.warning(
                             f"  {idx}. '{candidate.raw}' -> normalized: '{candidate.normalized}' "
-                            f"(logprob: {candidate.logprob:.3f}){marker}"
+                            f"(logprob: {candidate.logprob:.3f}, id={candidate.token_id}){marker}"
                         )
 
                     logger.warning("Fresh prediction top tokens (normalized):")
                     for idx, candidate in enumerate(
                         _unique_candidates_by_normalized(fresh_candidates)[:10], start=1
                     ):
-                        marker = (
-                            " <- TARGET" if candidate.normalized == target_token_normalized else ""
-                        )
+                        marker = ""
+                        key = _candidate_key(candidate)
+                        if key == target_key or (
+                            target_token_id != -1 and candidate.token_id == target_token_id
+                        ):
+                            marker = " <- TARGET"
                         logger.warning(
                             f"  {idx}. '{candidate.raw}' -> normalized: '{candidate.normalized}' "
-                            f"(logprob: {candidate.logprob:.3f}){marker}"
+                            f"(logprob: {candidate.logprob:.3f}, id={candidate.token_id}){marker}"
                         )
 
-                    if sorted_common_tokens:
-                        matched_preview = [
-                            f"'{original_map[norm].raw}' <-> '{fresh_map[norm].raw}' -> '{norm}'"
-                            for norm in sorted_common_tokens[:10]
-                        ]
-                        logger.warning(f"Matched tokens: {matched_preview}")
+                    if sorted_common_ids or sorted_common_norms:
+                        matches_preview: list[str] = []
+                        for token_id in sorted_common_ids[:5]:
+                            orig_entry = original_id_map[token_id]
+                            fresh_entry = fresh_id_map[token_id]
+                            matches_preview.append(
+                                f"id={token_id} '{orig_entry.raw}' <-> '{fresh_entry.raw}'"
+                            )
+                        remaining = max(0, 10 - len(matches_preview))
+                        for norm in sorted_common_norms[:remaining]:
+                            orig_entry = original_norm_map[norm]
+                            fresh_entry = fresh_norm_map[norm]
+                            matches_preview.append(
+                                f"'{orig_entry.raw}' <-> '{fresh_entry.raw}' -> '{norm}'"
+                            )
+                        logger.warning(f"Matched tokens: {matches_preview}")
                     else:
                         logger.warning("NO TOKENS MATCHED!")
 
@@ -866,14 +1006,39 @@ class ResponseVerifier:
                     logger.warning(f"Context (last 100 chars): ...{context_text}")
                     logger.warning(f"{'=' * 60}\n")
 
-                for norm_token_str in sorted_common_tokens[:15]:
-                    orig_entry = original_map[norm_token_str]
-                    fresh_entry = fresh_map[norm_token_str]
+                for token_id in sorted_common_ids[:10]:
+                    orig_entry = original_id_map[token_id]
+                    fresh_entry = fresh_id_map[token_id]
 
                     context_text = "".join(extracted_tokens[:pos])[-50:]
                     pair = LogProbPair(
                         position=pos,
-                        token_id=-1,
+                        token_id=token_id,
+                        token_str=_candidate_key(orig_entry),
+                        logprob1=orig_entry.logprob,
+                        logprob2=fresh_entry.logprob,
+                        context=context_text,
+                    )
+
+                    logprob_pairs.append(pair)
+                    valid_pairs += 1
+
+                    diff = orig_entry.logprob - fresh_entry.logprob
+                    logger.debug(
+                        f"Token id={token_id} '{orig_entry.raw}' <-> '{fresh_entry.raw}' "
+                        f"(normalized: '{_candidate_key(orig_entry)}'): "
+                        f"orig={orig_entry.logprob:.3f}, fresh={fresh_entry.logprob:.3f}, diff={diff:.3f}"
+                    )
+
+                remaining_slots = max(0, 15 - len(sorted_common_ids))
+                for norm_token_str in sorted_common_norms[:remaining_slots]:
+                    orig_entry = original_norm_map[norm_token_str]
+                    fresh_entry = fresh_norm_map[norm_token_str]
+
+                    context_text = "".join(extracted_tokens[:pos])[-50:]
+                    pair = LogProbPair(
+                        position=pos,
+                        token_id=orig_entry.token_id if orig_entry.token_id is not None else -1,
                         token_str=norm_token_str,
                         logprob1=orig_entry.logprob,
                         logprob2=fresh_entry.logprob,
