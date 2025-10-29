@@ -18,6 +18,14 @@ tasks:
         uv sync --all-extras;
         echo "✓ Development environment ready!";
 
+  download:models:
+    desc: Download models for integration tests
+    cmds:
+      - |
+        echo "==> Downloading models for integration tests";
+        ./scripts/download_models.sh;
+        echo "✓ Models downloaded!";
+
   test:
     desc: Run tests
     cmds:

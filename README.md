@@ -175,10 +175,10 @@ Run `task --list` to see all available commands.
 You can download the models used in the integration tests with the following command:
 
 ```bash
-./scripts/download_models.sh
+task download:models
 ```
 
-This will download the models to the `models` directory.
+This will download the models to the Hugging Face cache directory.
 
 Run a full end-to-end test flow with successful and unsuccessful test cases:
 

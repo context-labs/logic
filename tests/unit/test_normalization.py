@@ -85,4 +85,3 @@ def test_compute_token_char_spans_handles_duplicates():
 
     assert spans == [(0, 5), (5, 11), (5, 11)]
     assert mismatches == [2]
-

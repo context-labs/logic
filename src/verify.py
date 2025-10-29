@@ -28,6 +28,9 @@ def setup_logging(verbose: bool):
         datefmt="%H:%M:%S",
     )
 
+    # Suppress httpx INFO logs (only show WARNING and above)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
 
 @click.command()
 @click.option(

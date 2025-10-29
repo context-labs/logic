@@ -81,11 +81,13 @@ def print_info(msg):
 
 
 def cleanup_old_results():
-    """Clean up old verification results."""
+    """Clean up old verification results and log files."""
     if VERIFICATION_DIR.exists():
         for f in VERIFICATION_DIR.glob("verification_data_*.json"):
             f.unlink()
-        print_info("Cleaned up old verification results")
+        for f in VERIFICATION_DIR.glob("test_log_*.txt"):
+            f.unlink()
+        print_info("Cleaned up old verification results and log files")
 
 
 def get_openrouter_api_key():

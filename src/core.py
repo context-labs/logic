@@ -59,7 +59,7 @@ class ResponseVerifier:
         is_schematron_model = "schematron" in model_name.lower()
 
         # Initialize tokenizer
-        logger.info(f"Initializing tokenizer for {model_name}...")
+        logger.debug(f"Initializing tokenizer for {model_name}...")
         self.tokenizer = AutoTokenizer.from_pretrained(
             model_name,
             trust_remote_code=is_schematron_model,
@@ -262,17 +262,11 @@ class ResponseVerifier:
                 if len(test_reconstructed) <= len(response_text):
                     # Count how many leading characters match
                     test_match_len = sum(
-                        1
-                        for a, b in zip(
-                            test_reconstructed, response_text, strict=False
-                        )
-                        if a == b
+                        1 for a, b in zip(test_reconstructed, response_text, strict=False) if a == b
                     )
                     current_match_len = sum(
                         1
-                        for a, b in zip(
-                            current_reconstructed, response_text, strict=False
-                        )
+                        for a, b in zip(current_reconstructed, response_text, strict=False)
                         if a == b
                     )
 
@@ -709,7 +703,7 @@ class ResponseVerifier:
                         break
 
                 if not target_found:
-                    logger.warning(
+                    logger.debug(
                         f"Target token '{cleaned_target}' not in predictions at position {position} (text match)"
                     )
 
@@ -719,7 +713,7 @@ class ResponseVerifier:
                 target_idx = token_ids.index(target_token_id) if target_found else -1
 
                 if not target_found:
-                    logger.warning(
+                    logger.debug(
                         f"Target token {target_token} (ID: {target_token_id}) "
                         f"not in predictions at position {position}"
                     )
@@ -779,8 +773,8 @@ class ResponseVerifier:
                 logprobs, text_only_fallback=False
             )
 
-        logger.info(f"Number of tokens: {len(logprobs['content'])}")
-        logger.info(f"Using text-based matching: {use_text_matching}")
+        logger.debug(f"Number of tokens: {len(logprobs['content'])}")
+        logger.debug(f"Using text-based matching: {use_text_matching}")
 
         token_char_spans: list[tuple[int, int]] | None = None
         span_mismatches: list[int] = []
@@ -790,7 +784,7 @@ class ResponseVerifier:
                 extracted_tokens, response_content
             )
             if span_mismatches:
-                logger.warning(
+                logger.debug(
                     "Could not align %d token(s) to response text; positions: %s",
                     len(span_mismatches),
                     span_mismatches[:10],
@@ -825,7 +819,7 @@ class ResponseVerifier:
         clean_positions = []
         whitespace_positions = []
 
-        logger.info(
+        logger.debug(
             f"Sampling positions for verification: target={n_samples}, "
             f"min_verifiable={min_verifiable_positions}, available={max_available}"
         )
@@ -894,7 +888,7 @@ class ResponseVerifier:
         results = await asyncio.gather(*tasks)
         fresh_predictions = dict(zip(positions, results, strict=False))
 
-        logger.info(f"Starting verification of {actual_samples} sampled positions")
+        logger.debug(f"Starting verification of {actual_samples} sampled positions")
 
         logprob_pairs = []
         valid_pairs = 0
@@ -914,7 +908,7 @@ class ResponseVerifier:
             # Get original logprobs
             content_list = logprobs.get("content", [])
             if pos >= len(content_list):
-                logger.warning(f"Position {pos} exceeds logprobs data length")
+                logger.debug(f"Position {pos} exceeds logprobs data length")
                 continue
 
             top_logprobs_at_pos = get_nested(logprobs, ["content", pos, "top_logprobs"], [])
@@ -925,7 +919,7 @@ class ResponseVerifier:
             )
 
             if not fresh_logprobs:
-                logger.warning(f"Failed to get fresh logprobs at position {pos}")
+                logger.debug(f"Failed to get fresh logprobs at position {pos}")
                 continue
 
             if use_text_matching:
@@ -981,7 +975,7 @@ class ResponseVerifier:
                     original_candidates.append((token_text, float(top_logprob_value)))
 
                 if not original_candidates:
-                    logger.warning(f"No original logprob candidates available at position {pos}")
+                    logger.debug(f"No original logprob candidates available at position {pos}")
                     problematic_positions.append((pos, 0))
                     continue
 
@@ -1053,7 +1047,7 @@ class ResponseVerifier:
                             preview_tokens = extracted_tokens[pos : pos + 3]
                             expected_slice = "".join(preview_tokens)[:30]
                         prior_tokens = extracted_tokens[max(0, pos - 3) : pos + 1]
-                        logger.info(
+                        logger.debug(
                             "Position %d expected next text '%s' (char_index=%d) prior_tokens=%s",
                             pos,
                             expected_slice.replace("\n", "\\n"),
@@ -1064,7 +1058,7 @@ class ResponseVerifier:
                             (self._clean_text_token(token), float(lp))
                             for token, lp in fresh_candidates[:5]
                         ]
-                        logger.info(
+                        logger.debug(
                             "Position %d target '%s' missing; fresh top tokens: %s",
                             pos,
                             target_clean,
@@ -1072,7 +1066,7 @@ class ResponseVerifier:
                         )
 
                 if not matches:
-                    logger.warning(
+                    logger.debug(
                         f"No overlapping text tokens at position {pos}. "
                         f"Target token: {'found' if target_found else 'missing'}"
                     )
@@ -1171,12 +1165,12 @@ class ResponseVerifier:
                     or (target_rank_in_fresh > 10 and target_rank_in_fresh != -1)
                 ):
                     problematic_positions.append((pos, overlap_count))
-                    logger.warning(
+                    logger.debug(
                         f"Low text-token overlap at position {pos}: "
                         f"{overlap_count} matching strings. Target token: {target_status}"
                     )
                 else:
-                    logger.info(
+                    logger.debug(
                         "Position %d text-match summary: %d overlaps, target %s",
                         pos,
                         overlap_count,
@@ -1249,7 +1243,7 @@ class ResponseVerifier:
                     target_status = (
                         f"rank {target_rank_in_fresh}" if target_in_fresh else "NOT FOUND"
                     )
-                    logger.warning(
+                    logger.debug(
                         f"Low token overlap at position {pos}: "
                         f"{len(common_token_ids)}/{len(original_token_ids)} tokens matched. "
                         f"Target token (ID {target_token_id}): {target_status}"
@@ -1281,7 +1275,7 @@ class ResponseVerifier:
                         f"fresh={fresh_map[token_id]:.3f}, diff={diff:.3f}"
                     )
 
-        logger.info(
+        logger.debug(
             f"Verification complete: {valid_pairs} valid pairs from {actual_samples} positions"
         )
 
@@ -1296,28 +1290,28 @@ class ResponseVerifier:
                 else 0
             )
 
-            logger.info("\n--- Target Token Statistics ---")
-            logger.info(
+            logger.debug("\n--- Target Token Statistics ---")
+            logger.debug(
                 f"Target token found in fresh predictions: "
                 f"{target_token_stats['target_found_count']}/{target_token_stats['total_positions']} "
                 f"({target_coverage:.1f}%)"
             )
             if target_token_stats["target_ranks"]:
-                logger.info(f"Average rank when found: {avg_rank:.1f}")
-                logger.info(
+                logger.debug(f"Average rank when found: {avg_rank:.1f}")
+                logger.debug(
                     f"Rank distribution: min={min(target_token_stats['target_ranks'])}, "
                     f"max={max(target_token_stats['target_ranks'])}, "
                     f"median={sorted(target_token_stats['target_ranks'])[len(target_token_stats['target_ranks']) // 2]}"
                 )
             if target_token_stats["target_missing_positions"]:
-                logger.warning(
+                logger.debug(
                     f"Target token missing at {len(target_token_stats['target_missing_positions'])} positions: "
                     f"{target_token_stats['target_missing_positions'][:5]}{'...' if len(target_token_stats['target_missing_positions']) > 5 else ''}"
                 )
-            logger.info("-------------------------------\n")
+            logger.debug("-------------------------------\n")
 
         if problematic_positions:
-            logger.warning(f"Found {len(problematic_positions)} positions with low token overlap")
+            logger.debug(f"Found {len(problematic_positions)} positions with low token overlap")
 
         return logprob_pairs
 
