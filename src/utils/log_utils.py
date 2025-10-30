@@ -18,13 +18,6 @@ from pathlib import Path
 _ANSI_ESCAPE_RE = re.compile(r"\033\[[0-9;]+m")
 
 
-class _ConsoleFilter(logging.Filter):
-    """Filter that optionally hides console output for specific records."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not getattr(record, "skip_console", False)
-
-
 class _BaseFormatter(logging.Formatter):
     """Formatter that understands our custom LogRecord attributes."""
 
@@ -183,7 +176,6 @@ class Logger:
         capture_stdout: bool = True,
         capture_stderr: bool = True,
         truncate: bool = False,
-        capture_loggers: Iterable[str] | None = None,
     ) -> None:
         """
         Configure file + console logging.
@@ -195,7 +187,6 @@ class Logger:
             capture_stdout: Mirror stdout to the file.
             capture_stderr: Mirror stderr to the file.
             truncate: If True, start with a clean log file.
-            capture_loggers: Additional logger names to force DEBUG level.
         """
         if self._file_handler is not None:
             raise RuntimeError("File logging already configured")
@@ -220,7 +211,6 @@ class Logger:
 
         self._console_handler = logging.StreamHandler(self._stdout_original)
         self._console_handler.setFormatter(_ConsoleFormatter(enable_colors=self.enable_colors))
-        self._console_handler.addFilter(_ConsoleFilter())
         self._console_handler.setLevel(
             console_level if console_level is not None else self.console_level
         )
@@ -228,10 +218,7 @@ class Logger:
         self.console_level = self._console_handler.level
 
         # Ensure important internal loggers are verbose in the file.
-        loggers_to_capture = list(self.DEFAULT_CAPTURE_LOGGERS)
-        if capture_loggers:
-            loggers_to_capture.extend(capture_loggers)
-        for logger_name in loggers_to_capture:
+        for logger_name in self.DEFAULT_CAPTURE_LOGGERS:
             logging.getLogger(logger_name).setLevel(logging.DEBUG)
 
         # Mirror stdout/stderr so that prints and click.echo are captured.
@@ -245,14 +232,6 @@ class Logger:
                 self._stderr_original, self._log_file_stream, self._tee_lock
             )
             sys.stderr = self._stderr_tee
-
-    def set_console_level(self, level: int) -> None:
-        """Update the console verbosity at runtime."""
-        if self._console_handler:
-            self._console_handler.setLevel(level)
-            self.console_level = level
-        else:
-            self.console_level = level
 
     # --------------------------------------------------------------------- #
     # Convenience logging methods
@@ -279,20 +258,6 @@ class Logger:
     def print(self, msg: str) -> None:
         self._emit(logging.INFO, msg)
 
-    def log_to_file(self, msg: str, prefix: str = "") -> None:
-        """Write a raw message to the log file (without console output)."""
-        if not self._log_file_stream:
-            return
-
-        clean_msg = _ANSI_ESCAPE_RE.sub("", msg)
-        with self._tee_lock:
-            if prefix:
-                clean_msg = f"{prefix}{clean_msg}"
-            if not clean_msg.endswith("\n"):
-                clean_msg += "\n"
-            self._log_file_stream.write(clean_msg)
-            self._log_file_stream.flush()
-
     # --------------------------------------------------------------------- #
     # Internal helpers
     # --------------------------------------------------------------------- #
@@ -305,7 +270,6 @@ class Logger:
         prefix: str = "",
         color: str = "",
         leading_newline: bool = False,
-        skip_console: bool = False,
     ) -> None:
         if self._console_handler is None:
             # Logger not yet configured: fall back to plain prints.
@@ -325,7 +289,6 @@ class Logger:
             "prefix": prefix,
             "color": color if self.enable_colors else "",
             "leading_newline": leading_newline,
-            "skip_console": skip_console,
         }
         self._logger.log(level, message, extra=extra)
 
