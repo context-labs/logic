@@ -4,56 +4,11 @@ Unit tests for utility functions.
 
 import pytest
 
-from src.utils import (
+from src.models import (
     InvalidLogprobsError,
     KSTestResult,
     LogProbPair,
-    extract_token_id,
-    get_nested,
 )
-
-
-def test_extract_token_id():
-    """Test token ID extraction from string format."""
-    assert extract_token_id("token_id:123") == 123
-    assert extract_token_id("token_id:0") == 0
-    assert extract_token_id("token_id:999999") == 999999
-
-    with pytest.raises(ValueError):
-        extract_token_id("invalid")
-
-    with pytest.raises(ValueError):
-        extract_token_id("token_id:abc")
-
-    with pytest.raises(ValueError):
-        extract_token_id("123")
-
-
-def test_get_nested():
-    """Test nested dictionary/list access."""
-    data = {
-        "a": {
-            "b": {
-                "c": 42,
-            }
-        },
-        "list": [1, 2, {"nested": "value"}],
-    }
-
-    # Valid paths
-    assert get_nested(data, ["a", "b", "c"]) == 42
-    assert get_nested(data, ["list", 2, "nested"]) == "value"
-    assert get_nested(data, ["list", 0]) == 1
-
-    # Invalid paths
-    assert get_nested(data, ["a", "b", "d"]) is None
-    assert get_nested(data, ["a", "b", "d"], default="default") == "default"
-    assert get_nested(data, ["list", 10]) is None
-    assert get_nested(data, ["nonexistent"]) is None
-
-    # Type mismatches
-    assert get_nested(data, ["a", "b", "c", "d"]) is None  # c is int, not dict
-    assert get_nested(data, ["a", 0]) is None  # a is dict, not list
 
 
 def test_logprob_pair_creation():

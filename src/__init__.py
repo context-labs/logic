@@ -4,8 +4,7 @@ Log Probability Verifier
 A tool for verifying LLM responses using log probability distribution comparison.
 """
 
-from .core import ResponseVerifier
-from .logprob_compression import (
+from .compression_utils import (
     LogprobsDict,
     LogprobsWithIdsDict,
     compress_logprobs,
@@ -13,7 +12,8 @@ from .logprob_compression import (
     decompress_logprobs_pairs,
     parse_token_id_from_logprobs_token_string,
 )
-from .utils import InvalidLogprobsError, KSTestResult, LogProbPair
+from .core import ResponseVerifier
+from .models import InvalidLogprobsError, KSTestResult, LogProbPair
 
 __version__ = "0.1.0"
 

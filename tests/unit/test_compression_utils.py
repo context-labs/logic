@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.logprob_compression import (
+from src.compression_utils import (
     LogprobsDict,
     LogprobsWithIdsDict,
     compress_logprobs,

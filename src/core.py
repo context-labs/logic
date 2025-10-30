@@ -3,11 +3,8 @@ Core verification logic for comparing log probability distributions.
 """
 
 import asyncio
-import hashlib
 import logging
 import random
-import string
-import unicodedata
 from typing import Any
 
 import numpy as np
@@ -15,13 +12,23 @@ from openai import AsyncOpenAI
 from scipy import stats
 from transformers import AutoTokenizer
 
-from .logprob_compression import compress_logprobs, decompress_logprobs
-from .utils import (
+from .compression_utils import compress_logprobs, decompress_logprobs
+from .core_utils import (
+    build_text_candidate_map,
+    calculate_same_model_probability,
+    clean_text_token,
+    compute_token_char_spans,
+    decode_token_string,
+    extract_token_id,
+    extract_token_id_from_item,
+    get_nested,
+    soft_match_token,
+    text_token_identifier,
+)
+from .models import (
     InvalidLogprobsError,
     KSTestResult,
     LogProbPair,
-    extract_token_id,
-    get_nested,
 )
 
 logger = logging.getLogger(__name__)
@@ -71,331 +78,6 @@ class ResponseVerifier:
             use_fast=is_schematron_model,
         )
 
-    @staticmethod
-    def _clean_text_token(token: Any) -> str:
-        """
-        Normalize a token string for text-based matching.
-
-        Handles newline normalization and common tokenizer markers so that
-        comparisons across providers are more robust.
-
-        Normalization steps:
-        1. Unicode NFC normalization (composed form) - ensures "é" matches "e + accent"
-        2. Line ending normalization (CRLF → LF)
-        3. Tokenizer marker normalization:
-           - SentencePiece: ▁ → space
-           - GPT-2/GPT-3: Ġ → space, Ċ → newline
-           - BERT: ## → (removed)
-           - BPE: @@, </w> → (removed)
-
-        Args:
-            token: Token string or value to normalize
-
-        Returns:
-            Normalized token string
-        """
-        if token is None:
-            return ""
-        if not isinstance(token, str):
-            token = str(token)
-
-        # Apply Unicode normalization (NFC form - composed characters)
-        # This ensures "é" (composed) matches "é" (e + combining accent)
-        normalized = unicodedata.normalize('NFC', token)
-
-        # Normalize line endings
-        normalized = normalized.replace("\r\n", "\n")
-
-        # Normalize common tokenizer markers to their whitespace equivalents
-        normalized = normalized.replace("▁", " ")  # SentencePiece
-        normalized = normalized.replace("Ġ", " ")  # GPT-2/GPT-3
-        normalized = normalized.replace("Ċ", "\n")  # GPT-2/GPT-3
-        normalized = normalized.replace("##", "")  # BERT wordpiece continuation
-        normalized = normalized.replace("@@", "")  # Byte-pair encoding marker
-        normalized = normalized.replace("</w>", "")  # End-of-word marker
-
-        return normalized
-
-    @staticmethod
-    def _is_whitespace_only(token: str) -> bool:
-        """Return True if the token is entirely whitespace (or empty)."""
-        return token == "" or token.isspace()
-
-    @staticmethod
-    def _is_punctuation_only(token: str) -> bool:
-        """Return True if the token consists solely of punctuation."""
-        stripped = token.strip()
-        if stripped == "":
-            return False
-        return all(ch in string.punctuation for ch in stripped)
-
-    @classmethod
-    def _soft_match_token(cls, candidate: str, gold: str, strict: bool = True) -> bool:
-        """
-        Determine whether two token strings should be considered equivalent.
-
-        Supports exact matches, prefix/suffix matches, and equivalence classes
-        (whitespace-only tokens, punctuation blocks, etc.).
-
-        Args:
-            candidate: Candidate token string
-            gold: Gold/target token string
-            strict: If True, disable lenient matching for punctuation-only remainders
-        """
-        cand = cls._clean_text_token(candidate)
-        gold_clean = cls._clean_text_token(gold)
-
-        # 1. Exact match
-        if cand == gold_clean:
-            return True
-
-        # 2. Both whitespace-only (any whitespace matches any whitespace)
-        if cls._is_whitespace_only(cand) and cls._is_whitespace_only(gold_clean):
-            return True
-
-        # 3. Both punctuation-only
-        if cls._is_punctuation_only(cand) and cls._is_punctuation_only(gold_clean):
-            return True
-
-        # 4. Match after stripping whitespace
-        cand_stripped = cand.strip()
-        gold_stripped = gold_clean.strip()
-        if cand_stripped and cand_stripped == gold_stripped:
-            return True
-
-        # In strict mode, don't allow prefix matches with punctuation remainders
-        if strict:
-            return False
-
-        # 5-6. Lenient prefix matching (only in non-strict mode)
-        # Allow matching if remainder is only whitespace or punctuation
-        if gold_clean.startswith(cand):
-            remainder = gold_clean[len(cand) :]
-            if (
-                remainder == ""
-                or cls._is_whitespace_only(remainder)
-                or cls._is_punctuation_only(remainder)
-            ):
-                return True
-
-        if cand.startswith(gold_clean):
-            remainder = cand[len(gold_clean) :]
-            if (
-                remainder == ""
-                or cls._is_whitespace_only(remainder)
-                or cls._is_punctuation_only(remainder)
-            ):
-                return True
-
-        return False
-
-    @classmethod
-    def _make_text_alias_keys(cls, cleaned: str) -> set[str]:
-        """
-        Produce a set of alias keys for a cleaned token string so we can align tokens
-        across providers that normalize whitespace or punctuation differently.
-
-        Alias keys enable fuzzy matching across different tokenization schemes:
-        - text::{cleaned}: Exact cleaned token
-        - strip::{stripped}: Token with leading/trailing whitespace removed
-        - lower::{lower}: Lowercase version for case-insensitive matching
-        - compact::{compact}: Version with all spaces removed
-        - whitespace::{repr}: Exact whitespace pattern (for whitespace-only tokens)
-        - punct::{punct}: Punctuation pattern (for punctuation-only tokens)
-
-        Args:
-            cleaned: Normalized token string (from _clean_text_token)
-
-        Returns:
-            Set of alias keys that can match this token
-
-        Example:
-            _make_text_alias_keys(" Hello ") → {
-                "text:: Hello ",
-                "strip::Hello",
-                "lower::hello",
-                "compact::Hello"
-            }
-        """
-        if cleaned == "":
-            return {"__empty__"}
-
-        keys: set[str] = {f"text::{cleaned}"}
-
-        stripped = cleaned.strip()
-        if stripped:
-            keys.add(f"strip::{stripped}")
-            keys.add(f"lower::{stripped.lower()}")
-            compact = stripped.replace(" ", "")
-            if compact:
-                keys.add(f"compact::{compact}")
-
-        if cls._is_whitespace_only(cleaned):
-            # Use repr() to preserve exact whitespace pattern and avoid false matches
-            # between different whitespace sequences (e.g., "\n " vs " \n")
-            keys.add(f"whitespace::{repr(cleaned)}")
-
-        if cls._is_punctuation_only(cleaned) and stripped:
-            keys.add(f"punct::{stripped}")
-
-        return keys
-
-    @classmethod
-    def _build_text_candidate_map(
-        cls, candidates: list[tuple[str, float]]
-    ) -> dict[str, dict[str, Any]]:
-        """
-        Build a mapping from alias keys to candidate token data for matching.
-
-        Each candidate token may be referenced by multiple alias keys so that tokens
-        with equivalent surface forms (e.g., differing only by whitespace, casing,
-        or tokenizer markers) still align during verification.
-        """
-        alias_map: dict[str, dict[str, Any]] = {}
-
-        for token, logprob in candidates:
-            if token is None or logprob is None:
-                continue
-
-            cleaned = cls._clean_text_token(token)
-            primary_key = cleaned if cleaned != "" else "__empty__"
-            aliases = cls._make_text_alias_keys(cleaned)
-            aliases.add(primary_key)
-
-            entry = {
-                "token": token,
-                "logprob": float(logprob),
-                "clean": cleaned,
-                "primary": primary_key,
-            }
-
-            for key in aliases:
-                existing = alias_map.get(key)
-                if existing is None or entry["logprob"] > existing["logprob"]:
-                    alias_map[key] = entry
-
-        return alias_map
-
-    @staticmethod
-    def _text_token_identifier(token: str) -> int:
-        """
-        Generate a deterministic negative token identifier based on token text.
-        """
-        cleaned = ResponseVerifier._clean_text_token(token)
-        digest = hashlib.md5(cleaned.encode("utf-8")).hexdigest()[:8]
-        return -int(digest, 16)
-
-
-    @classmethod
-    def _compute_token_char_spans(
-        cls, tokens: list[str], response_text: str
-    ) -> tuple[list[tuple[int, int]], list[int]]:
-        """
-        Align tokens to character spans within the original response text.
-
-        This method attempts to find each token's position in the response text,
-        handling cases where:
-        - Tokens have leading/trailing whitespace that may not align exactly
-        - Duplicate tokens appear (common with some API providers like OpenRouter)
-        - Token boundaries don't match character boundaries perfectly
-
-        The algorithm:
-        1. For each token, search for it in the response starting from cursor position
-        2. If not found exactly, try the stripped version and adjust for whitespace
-        3. If still not found and it's a duplicate, reuse the previous token's span
-        4. If all else fails, estimate the span based on cursor position
-        5. Track mismatches for diagnostic purposes
-
-        Args:
-            tokens: List of token strings (should be normalized with _clean_text_token)
-            response_text: The actual response text to align against
-
-        Returns:
-            Tuple of:
-            - spans: List of (start, end) character indices for each token
-            - mismatches: List of token indices that couldn't be aligned cleanly
-
-        Note:
-            The cursor is bounds-checked to never exceed response_text length.
-        """
-        spans: list[tuple[int, int]] = []
-        mismatches: list[int] = []
-        cursor = 0
-        text_len = len(response_text)
-        last_successful_span = None
-        last_token = None
-
-        for idx, token in enumerate(tokens):
-            cleaned = cls._clean_text_token(token)
-
-            if cleaned == "":
-                spans.append((cursor, cursor))
-                continue
-
-            search_start = max(0, min(cursor, text_len))
-            found_idx = response_text.find(cleaned, search_start)
-
-            if found_idx == -1 and cleaned.strip():
-                stripped = cleaned.strip()
-                found_idx = response_text.find(stripped, search_start)
-                if found_idx != -1:
-                    # Expand backwards to include leading whitespace if present
-                    # Calculate actual leading whitespace (not total whitespace)
-                    leading_ws_length = len(cleaned) - len(cleaned.lstrip())
-                    found_idx = max(0, found_idx - leading_ws_length)
-
-            # Check if this token is found but seems misaligned
-            if (
-                found_idx != -1
-                and idx > 0
-                and token == last_token
-                and last_successful_span is not None
-                and found_idx > cursor + len(cleaned) * 2  # Found much later than expected
-            ):
-                # This looks like a duplicate - reuse previous span
-                spans.append(last_successful_span)
-                mismatches.append(idx)
-                logger.debug(
-                    f"Token {idx} appears to be a duplicate of token {idx - 1}: {repr(token)}. "
-                    f"Expected near position {cursor}, found at {found_idx}. Reusing span {last_successful_span}."
-                )
-                # Don't advance cursor for duplicate tokens
-                continue
-
-            if found_idx == -1:
-                # Check if this is a duplicate of the previous token (common API bug)
-                if idx > 0 and token == last_token and last_successful_span is not None:
-                    # Reuse the previous token's span for this duplicate
-                    spans.append(last_successful_span)
-                    mismatches.append(idx)
-                    logger.debug(
-                        f"Token {idx} appears to be a duplicate of token {idx - 1}: {repr(token)}. "
-                        f"Not found in text. Reusing span {last_successful_span}."
-                    )
-                    # Don't advance cursor for duplicate tokens
-                    continue
-
-                # Fallback: assume consecutive placement based on current cursor
-                # Add bounds checking to ensure cursor doesn't exceed text length
-                estimated_start = min(cursor, text_len)
-                estimated_end = min(cursor + len(cleaned), text_len)
-                spans.append((estimated_start, estimated_end))
-                cursor = estimated_end
-                mismatches.append(idx)
-                last_token = token
-                last_successful_span = None
-                continue
-
-            start = found_idx
-            end = start + len(cleaned)
-            spans.append((start, end))
-            # Ensure cursor doesn't exceed text length
-            cursor = min(end, text_len)
-            last_successful_span = (start, end)
-            last_token = token
-
-        return spans, mismatches
-
     async def extract_tokens_from_logprobs(
         self, logprobs: dict[str, Any], text_only_fallback: bool = False
     ) -> tuple[list[str], list[int]]:
@@ -416,20 +98,8 @@ class ResponseVerifier:
             return token_strs, token_ids
 
         for item in logprobs["content"]:
-            token_id_value = None
+            token_id_value = extract_token_id_from_item(item)
             token_str = item.get("token", "")
-
-            # Try to get token_id as integer field
-            if "token_id" in item and isinstance(item["token_id"], int):
-                token_id_value = item["token_id"]
-            # Try to extract from token string (format: "token_id:12345")
-            elif token_str and isinstance(token_str, str):
-                try:
-                    token_id_value = extract_token_id(token_str)
-                except (ValueError, Exception):
-                    logger.debug(f"Could not extract token_id from: {token_str}")
-                    if not text_only_fallback:
-                        continue
 
             # In text-only fallback mode, allow tokens without IDs
             if token_id_value is None and not text_only_fallback:
@@ -444,15 +114,10 @@ class ResponseVerifier:
                 continue
 
             try:
-                # In token ID mode: always decode from token ID for consistency
-                # In text-only mode: use the token string as-is
-                if token_id_value is not None:
-                    # Always decode from token ID to ensure consistency with verification
-                    # This matches verification-server behavior (line 137)
-                    token_str_value = self.tokenizer.decode([token_id_value])
-                else:
-                    # Text-only fallback: use the token string as-is
-                    token_str_value = token_str
+                # Decode token string using helper function
+                token_str_value = decode_token_string(
+                    token_id_value, token_str, self.tokenizer, text_only_fallback
+                )
 
                 token_strs.append(token_str_value)
                 # Use -1 as sentinel value for missing token IDs in text-only mode
@@ -720,16 +385,18 @@ class ResponseVerifier:
             logger.debug(f"Generated token IDs: {token_ids[:5]}...")
 
             if use_text_matching:
-                token_strs = [self._clean_text_token(ts) for ts in token_strs]
+                token_strs = [clean_text_token(ts) for ts in token_strs]
 
             target_found = False
             target_idx = -1
 
             # Check if target token is in predictions
             if use_text_matching or target_token_id == -1:
-                cleaned_target = self._clean_text_token(target_token)
+                cleaned_target = clean_text_token(target_token)
                 for idx, candidate in enumerate(token_strs):
-                    if self._soft_match_token(candidate, cleaned_target, strict=self.strict_text_matching):
+                    if soft_match_token(
+                        candidate, cleaned_target, strict=self.strict_text_matching
+                    ):
                         target_found = True
                         target_idx = idx
                         break
@@ -812,7 +479,7 @@ class ResponseVerifier:
         span_mismatches: list[int] = []
         span_mismatch_set: set[int] = set()
         if response_content and use_text_matching:
-            token_char_spans, span_mismatches = self._compute_token_char_spans(
+            token_char_spans, span_mismatches = compute_token_char_spans(
                 extracted_tokens, response_content
             )
             if span_mismatches:
@@ -956,7 +623,7 @@ class ResponseVerifier:
 
             if use_text_matching:
                 target_token = extracted_tokens[pos]
-                target_clean = self._clean_text_token(target_token)
+                target_clean = clean_text_token(target_token)
                 content_entry = content_list[pos] if pos < len(content_list) else {}
                 target_original_logprob = content_entry.get("logprob")
 
@@ -986,7 +653,7 @@ class ResponseVerifier:
 
                 if logger.isEnabledFor(logging.DEBUG):
                     fresh_preview = [
-                        (self._clean_text_token(token), float(lp)) for token, lp in fresh_candidates
+                        (clean_text_token(token), float(lp)) for token, lp in fresh_candidates
                     ]
                     fresh_preview.sort(key=lambda item: item[1], reverse=True)
                     logger.debug(
@@ -1011,8 +678,8 @@ class ResponseVerifier:
                     problematic_positions.append((pos, 0))
                     continue
 
-                original_map = self._build_text_candidate_map(original_candidates)
-                fresh_map = self._build_text_candidate_map(fresh_candidates)
+                original_map = build_text_candidate_map(original_candidates)
+                fresh_map = build_text_candidate_map(fresh_candidates)
 
                 if logger.isEnabledFor(logging.DEBUG):
                     original_preview = [
@@ -1034,7 +701,7 @@ class ResponseVerifier:
                 target_found = target_key in matches
 
                 for idx, (candidate_token, _) in enumerate(fresh_candidates):
-                    cleaned_candidate = self._clean_text_token(candidate_token)
+                    cleaned_candidate = clean_text_token(candidate_token)
                     candidate_key = cleaned_candidate if cleaned_candidate != "" else "__empty__"
                     if candidate_key == target_key:
                         target_found = True
@@ -1087,7 +754,7 @@ class ResponseVerifier:
                             [repr(tok) for tok in prior_tokens],
                         )
                         fresh_top_preview = [
-                            (self._clean_text_token(token), float(lp))
+                            (clean_text_token(token), float(lp))
                             for token, lp in fresh_candidates[:5]
                         ]
                         logger.debug(
@@ -1120,7 +787,7 @@ class ResponseVerifier:
                         display_token = (
                             original_target["clean"] or original_target["token"] or "<EMPTY>"
                         )
-                        token_id_value = self._text_token_identifier(display_token)
+                        token_id_value = text_token_identifier(display_token)
                         pair_key = (original_target["primary"], fresh_target["primary"])
                         if pair_key not in processed_pair_keys:
                             processed_pair_keys.add(pair_key)
@@ -1156,7 +823,7 @@ class ResponseVerifier:
 
                     raw_display = original_entry["token"]
                     display_token = original_entry["clean"] or raw_display or "<EMPTY>"
-                    token_id_value = self._text_token_identifier(display_token)
+                    token_id_value = text_token_identifier(display_token)
 
                     pair = LogProbPair(
                         position=pos,
@@ -1379,7 +1046,7 @@ class ResponseVerifier:
         # Calculate probability that models are the same
         # Higher p-value means more likely to be the same model
         # Use sigmoid function to convert p-value to probability
-        same_model_probability = 1.0 / (1.0 + np.exp(-10 * (ks_pvalue - 0.5)))
+        same_model_probability = calculate_same_model_probability(ks_pvalue)
 
         return KSTestResult(
             statistic=ks_stat,

@@ -58,12 +58,12 @@ def setup_logging(verbose: bool):
 @click.option(
     "--n-samples",
     default=20,
-    type=int,
+    type=click.IntRange(min=1, max=10000),
     help="Number of positions to sample for verification (default: 20)",
 )
 @click.option(
     "--min-verifiable",
-    type=int,
+    type=click.IntRange(min=1, max=10000),
     help="Minimum verifiable positions required (default: 75%% of n-samples)",
 )
 @click.option(
@@ -90,7 +90,7 @@ def setup_logging(verbose: bool):
 )
 @click.option(
     "--vllm-port",
-    type=int,
+    type=click.IntRange(min=1, max=65535),
     default=8000,
     help="Port for vLLM server when using --start-vllm (default: 8000)",
 )

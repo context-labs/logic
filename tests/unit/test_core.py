@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from src.core import ResponseVerifier
-from src.utils import InvalidLogprobsError, LogProbPair
+from src.models import InvalidLogprobsError, LogProbPair
 
 
 @pytest.fixture
