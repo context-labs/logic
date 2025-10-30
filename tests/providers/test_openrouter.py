@@ -293,9 +293,9 @@ def main():
 
     # Create log files
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    test_log_file = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
-    sample_log_file = VERIFICATION_DIR / f"sample_log_{timestamp}.txt"
-    verify_log_file = VERIFICATION_DIR / f"verify_log_{timestamp}.txt"
+    test_log_file = VERIFICATION_DIR / f"log_test_{timestamp}.txt"
+    sample_log_file = VERIFICATION_DIR / f"log_sample_{timestamp}.txt"
+    verify_log_file = VERIFICATION_DIR / f"log_verify_{timestamp}.txt"
 
     with Logger(enable_colors=True) as logger:
         logger.setup_file_logging(
