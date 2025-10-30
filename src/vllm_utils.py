@@ -31,8 +31,8 @@ def start_vllm_server(model: str, port: int, verbose: bool = False) -> subproces
 
     process = subprocess.Popen(
         cmd,
-        stdout=subprocess.PIPE if not verbose else None,
-        stderr=subprocess.PIPE if not verbose else None,
+        stdout=None if verbose else subprocess.DEVNULL,
+        stderr=None if verbose else subprocess.DEVNULL,
         text=True,
     )
 
@@ -45,10 +45,6 @@ def start_vllm_server(model: str, port: int, verbose: bool = False) -> subproces
         except Exception:
             if process.poll() is not None:
                 click.echo("Error: vLLM server process died during startup", err=True)
-                if not verbose:
-                    stdout, stderr = process.communicate()
-                    if stderr:
-                        click.echo(f"stderr: {stderr}", err=True)
                 sys.exit(1)
 
             if attempt < max_attempts - 1:
