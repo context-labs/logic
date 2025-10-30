@@ -407,11 +407,7 @@ def extract_token_id_from_item(item: dict[str, Any]) -> int | None:
 
 
 def decode_token_string(
-    token_id: int | None,
-    token_str: str,
-    tokenizer: Any,
-    use_text_matching: bool,
-    token_bytes: list[int] | bytes | bytearray | None = None,
+    token_id: int | None, token_str: str, tokenizer: Any, use_text_matching: bool
 ) -> str:
     """
     Decode a token string from token ID or use provided string.
@@ -421,52 +417,21 @@ def decode_token_string(
         token_str: Original token string from API
         tokenizer: HuggingFace tokenizer instance
         use_text_matching: If True, prefer token_str over decoding
-        token_bytes: Optional byte sequence representing the token
 
     Returns:
         Decoded or original token string
     """
-    # Normalize sentinel values (e.g., -1) to None
-    if isinstance(token_id, int) and token_id < 0:
-        token_id = None
-
-    token_str = token_str or ""
-
-    decoded_from_bytes: str | None = None
-    if token_bytes:
-        try:
-            if isinstance(token_bytes, list):
-                decoded_from_bytes = bytes(token_bytes).decode("utf-8", errors="replace")
-            else:
-                decoded_from_bytes = bytes(token_bytes).decode("utf-8", errors="replace")
-        except Exception as exc:
-            logger.debug(f"Failed to decode token bytes {token_bytes}: {exc}")
-            decoded_from_bytes = None
-
-    if use_text_matching:
-        if decoded_from_bytes is not None and decoded_from_bytes != "":
-            return decoded_from_bytes
-        if token_str:
-            return token_str
-        if token_id is not None:
-            try:
-                return tokenizer.decode([token_id])
-            except Exception as exc:
-                logger.debug(f"Error decoding token ID {token_id}: {exc}")
-                return ""
-        return ""
-
-    # Token ID mode prioritizes tokenizer decoding for consistency
-    if token_id is not None:
+    if token_id is not None and not use_text_matching:
+        # Always decode from token ID to ensure consistency with verification
+        # This matches verification-server behavior
         try:
             return tokenizer.decode([token_id])
-        except Exception as exc:
-            logger.debug(f"Error decoding token ID {token_id}: {exc}")
-
-    if decoded_from_bytes is not None and decoded_from_bytes != "":
-        return decoded_from_bytes
-
-    return token_str
+        except Exception as e:
+            logger.debug(f"Error decoding token ID {token_id}: {e}")
+            return token_str
+    else:
+        # Text-only fallback: use the token string as-is
+        return token_str
 
 
 def get_nested(data: Any, path: list[Any], default: Any = None) -> Any:

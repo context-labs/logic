@@ -12,7 +12,6 @@ from src.core_utils import (
     calculate_same_model_probability,
     clean_text_token,
     compute_token_char_spans,
-    decode_token_string,
     extract_token_id,
     get_nested,
     is_punctuation_only,
@@ -64,53 +63,6 @@ def test_get_nested():
     # Type mismatches
     assert get_nested(data, ["a", "b", "c", "d"]) is None  # c is int, not dict
     assert get_nested(data, ["a", 0]) is None  # a is dict, not list
-
-
-class DummyTokenizer:
-    """Simple tokenizer stub for decode_token_string tests."""
-
-    unk_token_id = -1
-
-    def decode(self, token_ids):
-        return f"decoded:{token_ids[0]}"
-
-
-def test_decode_token_string_prefers_bytes_in_text_mode():
-    """Ensure byte data is preferred when reconstructing tokens in text-only mode."""
-    token_bytes = [32, 72, 101, 108, 108, 111]  # " Hello"
-    result = decode_token_string(
-        token_id=None,
-        token_str="▁Hello",
-        tokenizer=DummyTokenizer(),
-        use_text_matching=True,
-        token_bytes=token_bytes,
-    )
-    assert result == " Hello"
-
-
-def test_decode_token_string_falls_back_to_token_str_without_bytes():
-    """Ensure fallback to token string when bytes are unavailable."""
-    result = decode_token_string(
-        token_id=None,
-        token_str="▁World",
-        tokenizer=DummyTokenizer(),
-        use_text_matching=True,
-        token_bytes=None,
-    )
-    assert result == "▁World"
-
-
-def test_decode_token_string_uses_tokenizer_in_id_mode():
-    """Ensure tokenizer decoding is used in token ID mode before bytes fallback."""
-    token_bytes = [87, 111, 114, 108, 100]  # "World"
-    result = decode_token_string(
-        token_id=123,
-        token_str="ignored",
-        tokenizer=DummyTokenizer(),
-        use_text_matching=False,
-        token_bytes=token_bytes,
-    )
-    assert result == "decoded:123"
 
 
 class TestCleanTextToken:

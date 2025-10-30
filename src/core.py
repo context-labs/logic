@@ -101,7 +101,6 @@ class ResponseVerifier:
         for item in logprobs["content"]:
             token_id_value = extract_token_id_from_item(item)
             token_str = item.get("token", "")
-            token_bytes = item.get("bytes")
 
             # In text-only fallback mode, allow tokens without IDs
             if token_id_value is None and not text_only_fallback:
@@ -117,13 +116,8 @@ class ResponseVerifier:
 
             try:
                 # Decode token string using helper function
-                decode_token_id = token_id_value if isinstance(token_id_value, int) else None
                 token_str_value = decode_token_string(
-                    decode_token_id,
-                    token_str,
-                    self.tokenizer,
-                    text_only_fallback,
-                    token_bytes,
+                    token_id_value, token_str, self.tokenizer, text_only_fallback
                 )
 
                 token_strs.append(token_str_value)
@@ -363,10 +357,8 @@ class ResponseVerifier:
                 top_logprobs_list = []
 
             for top_item in top_logprobs_list:
-                raw_token_str = top_item.get("token", "")
-                logprob_for_token = top_item.get("logprob")
-                if logprob_for_token is None:
-                    continue
+                token_str = top_item["token"]
+                logprob_for_token = top_item["logprob"]
 
                 # Extract token ID (may fail in text-only mode)
                 token_id = None
@@ -374,35 +366,28 @@ class ResponseVerifier:
                     if isinstance(top_item.get("token_id"), int):
                         token_id = int(top_item["token_id"])
                     else:
-                        token_id = extract_token_id(raw_token_str)
+                        token_id = extract_token_id(token_str)
                 except Exception as e:
                     if not use_text_matching:
                         logger.warning(f"Failed to extract token_id: {e}")
                         continue
-                    token_id = None
+                    # In text matching mode, we can proceed without token IDs
+                    token_id = -1
 
-                decoded_token_str = decode_token_string(
-                    token_id,
-                    raw_token_str,
-                    self.tokenizer,
-                    use_text_matching,
-                    top_item.get("bytes"),
-                )
+                if token_id != -1:
+                    # Try to normalize token string using tokenizer
+                    try:  # noqa: SIM105
+                        token_str = self.tokenizer.convert_ids_to_tokens([token_id])[0]
+                    except Exception:
+                        pass  # Use the original token string if conversion fails
 
-                if not use_text_matching:
-                    if (
-                        token_id is None
-                        or not isinstance(token_id, int)
-                        or token_id == getattr(self.tokenizer, "unk_token_id", None)
-                    ):
+                    # Skip invalid tokens in token ID mode
+                    if not isinstance(token_id, int) or token_id == self.tokenizer.unk_token_id:
                         logger.warning(f"Token ID {token_id} is invalid")
                         continue
-                else:
-                    if token_id is None:
-                        token_id = -1
 
                 token_ids.append(token_id)
-                token_strs.append(decoded_token_str)
+                token_strs.append(token_str)
                 logprobs.append(logprob_for_token)
 
             if logger.isEnabledFor(logging.DEBUG):
@@ -702,20 +687,11 @@ class ResponseVerifier:
                 if target_token is not None and target_original_logprob is not None:
                     original_candidates.append((target_token, float(target_original_logprob)))
                 for top_logprob in top_logprobs_at_pos:
-                    token_text = top_logprob.get("token", "")
+                    token_text = top_logprob.get("token")
                     top_logprob_value = top_logprob.get("logprob")
                     if token_text is None or top_logprob_value is None:
                         continue
-                    token_bytes = top_logprob.get("bytes")
-                    candidate_token_id = extract_token_id_from_item(top_logprob)
-                    decoded_candidate = decode_token_string(
-                        candidate_token_id,
-                        token_text,
-                        self.tokenizer,
-                        True,
-                        token_bytes,
-                    )
-                    original_candidates.append((decoded_candidate, float(top_logprob_value)))
+                    original_candidates.append((token_text, float(top_logprob_value)))
 
                 if not original_candidates:
                     logger.debug(f"No original logprob candidates available at position {pos}")
