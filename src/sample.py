@@ -127,12 +127,12 @@ def cli(
     logger = None
     if log_file:
         logger = Logger(enable_colors=False)  # No colors needed for subprocess
-        logger.setup_file_logging(log_file)
-        # Also set up basic logging to stderr at INFO level
-        logging.basicConfig(
-            level=logging.INFO,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            datefmt="%H:%M:%S",
+        logger.setup_file_logging(
+            log_file,
+            console_level=logging.INFO,
+            capture_stdout=True,
+            capture_stderr=True,
+            truncate=False,
         )
 
     # Validate input

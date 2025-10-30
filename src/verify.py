@@ -157,8 +157,14 @@ def cli(
     # Set up logging if log file provided
     logger = None
     if log_file:
-        logger = Logger(enable_colors=False)  # No colors needed for subprocess
-        logger.setup_file_logging(log_file)
+        logger = Logger(enable_colors=color)
+        logger.setup_file_logging(
+            log_file,
+            console_level=logging.DEBUG if verbose else logging.INFO,
+            capture_stdout=True,
+            capture_stderr=True,
+            truncate=False,
+        )
 
     setup_logging(verbose)
 

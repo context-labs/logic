@@ -13,12 +13,9 @@ import argparse
 import json
 import logging
 import os
-import re
-import subprocess
 import sys
 import time
 import traceback
-from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
@@ -70,8 +67,6 @@ def get_openrouter_api_key(logger: Logger):
 
 def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, logger: Logger, log_file: Path):
     """Run logprob-sample with OpenRouter."""
-    logger.print_step("Running logprob-sample with OpenRouter")
-
     cmd = [
         "uv",
         "run",
@@ -97,22 +92,18 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, l
     logger.print_info(f"OpenRouter Model: {openrouter_model}")
     if provider:
         logger.print_info(f"Provider: {provider}")
-    # cmd is: [uv, run, logprob-sample, --endpoint, URL, --model, MODEL, --api-key, KEY, --prompt, TEXT, --no-stream, (--provider, PROVIDER)]
-    # Hide the API key in the command output
-    api_key_idx = cmd.index("--api-key")
-    cmd_display = cmd[: api_key_idx + 1] + ["<hidden>"] + cmd[api_key_idx + 2 :]
-    logger.print_info(f"Command: {' '.join(cmd_display)}")
+    logger.print_info(f"Prompt length: {len(prompt)} characters")
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = logger.run_subprocess(
+        cmd,
+        mask_values=[api_key],
+        log_stdout_level=logging.DEBUG,
+        log_stderr_level=logging.ERROR,
+        description="Running logprob-sample with OpenRouter",
+    )
 
     if result.returncode != 0:
         logger.print_error(f"logprob-sample failed with exit code {result.returncode}")
-        if result.stdout:
-            logger.print_error(f"stdout: {result.stdout}")
-            logger.log_to_file(f"stdout: {result.stdout}")
-        if result.stderr:
-            logger.print_error(f"stderr: {result.stderr}")
-            logger.log_to_file(f"stderr: {result.stderr}")
         logger.print_info("This might be an OpenRouter API issue. Try testing the API directly:")
         logger.print_info(f"  curl -X POST {OPENROUTER_ENDPOINT}/chat/completions \\")
         logger.print_info("    -H 'Authorization: Bearer YOUR_KEY' \\")
@@ -121,12 +112,6 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, l
             f'    -d \'{{"model":"{openrouter_model}","messages":[{{"role":"user","content":"test"}}],"logprobs":true}}\''
         )
         return None
-
-    # Log successful sample output
-    if result.stdout:
-        logger.log_to_file(f"logprob-sample stdout:\n{result.stdout}")
-    if result.stderr:
-        logger.log_to_file(f"logprob-sample stderr:\n{result.stderr}")
 
     logger.print_success("Sample generated successfully via OpenRouter")
 
@@ -243,8 +228,6 @@ def kill_vllm(process, logger: Logger):
 
 def run_logprob_verify(verification_file, verifier_endpoint, verifier_model, logger: Logger, log_file: Path):
     """Run logprob-verify command."""
-    logger.print_step("Running logprob-verify with local vLLM")
-
     cmd = [
         "uv",
         "run",
@@ -261,16 +244,12 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model, log
     ]
 
     logger.print_info(f"Local Verifier Model: {verifier_model}")
-    logger.print_info(f"Command: {' '.join(cmd)}")
-
-    result = subprocess.run(cmd, capture_output=True, text=True)
-
-    logger.print_info("Verification output:")
-    logger.print(result.stdout)
-
-    if result.stderr:
-        logger.print_info("stderr:")
-        logger.print(result.stderr)
+    result = logger.run_subprocess(
+        cmd,
+        log_stdout_level=logging.DEBUG,
+        log_stderr_level=logging.ERROR,
+        description="Running logprob-verify with local vLLM",
+    )
 
     return result
 
@@ -321,8 +300,13 @@ def main():
     log_filename = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
 
     with Logger(enable_colors=True) as logger:
-        # Set up file logging to capture ALL logs at DEBUG level
-        logger.setup_file_logging(log_filename)
+        logger.setup_file_logging(
+            log_filename,
+            console_level=logging.INFO,
+            capture_stdout=True,
+            capture_stderr=True,
+            truncate=True,
+        )
 
         # Clean up old files
         cleanup_old_results(logger)
