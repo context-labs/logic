@@ -418,10 +418,10 @@ def main():
 
             footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
             logger.print(footer)
-            logger.print_info("Debug logs written to:")
-            logger.print_info(f"- Test log: {test_log_file}")
-            logger.print_info(f"- Sample log: {sample_log_file}")
-            logger.print_info(f"- Verify log: {verify_log_file}")
+            logger.print_step("Debug logs written to:")
+            logger.print_info(f"Test log: {test_log_file}")
+            logger.print_info(f"Sample log: {sample_log_file}")
+            logger.print_info(f"Verify log: {verify_log_file}")
 
 
 if __name__ == "__main__":
