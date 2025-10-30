@@ -79,7 +79,11 @@ class _StreamTee(io.TextIOBase):
         self._stream = stream
         self._mirror = mirror
         self._lock = lock
-        self.encoding = getattr(stream, "encoding", "utf-8")
+        self._encoding = getattr(stream, "encoding", "utf-8")
+
+    @property
+    def encoding(self) -> str:
+        return self._encoding
 
     def write(self, data: str) -> int:
         if not data:
