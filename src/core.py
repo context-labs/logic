@@ -102,6 +102,17 @@ class ResponseVerifier:
             token_id_value = extract_token_id_from_item(item)
             token_str = item.get("token", "")
 
+            # Try to decode from bytes field first (handles OpenRouter's malformed responses)
+            # Some providers return token: "token_id:12345" but include correct bytes
+            bytes_array = item.get("bytes")
+            if bytes_array and isinstance(bytes_array, list):
+                try:
+                    token_str = bytes(bytes_array).decode("utf-8")
+                    logger.debug(f"Decoded token from bytes: {repr(token_str)}")
+                except Exception as e:
+                    logger.debug(f"Failed to decode bytes array: {e}")
+                    # Fall through to use token field as-is
+
             # In text-only fallback mode, allow tokens without IDs
             if token_id_value is None and not text_only_fallback:
                 logger.debug(f"Skipping token with no ID: {token_str}")
@@ -359,6 +370,16 @@ class ResponseVerifier:
             for top_item in top_logprobs_list:
                 token_str = top_item["token"]
                 logprob_for_token = top_item["logprob"]
+
+                # Try to decode from bytes field first (handles OpenRouter's malformed responses)
+                bytes_array = top_item.get("bytes")
+                if bytes_array and isinstance(bytes_array, list):
+                    try:
+                        token_str = bytes(bytes_array).decode("utf-8")
+                        logger.debug(f"Decoded fresh token from bytes: {repr(token_str)}")
+                    except Exception as e:
+                        logger.debug(f"Failed to decode bytes array in fresh predictions: {e}")
+                        # Fall through to use token field as-is
 
                 # Extract token ID (may fail in text-only mode)
                 token_id = None
