@@ -9,7 +9,7 @@ tasks:
     cmds:
       - task --list
 
-  setup:
+  install:
     desc: Install package with dev dependencies (testing, linting)
     aliases: [setup]
     cmds:
