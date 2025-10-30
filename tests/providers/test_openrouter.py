@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import traceback
 from contextlib import ExitStack
 from datetime import datetime
@@ -42,6 +43,8 @@ from dotenv import load_dotenv
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+import urllib.request
 
 from src.vllm_utils import kill_vllm_server, start_vllm_server  # noqa: E402
 
@@ -213,6 +216,61 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider=No
         return None
 
 
+def start_vllm_process(model, port):
+    """Start vLLM server process without waiting for health check."""
+    print_step(f"Starting local vLLM server with {model} on port {port} (background)")
+    print_info("Server starting in background...")
+
+    cmd = [
+        "python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        model,
+        "--port",
+        str(port),
+    ]
+
+    process = subprocess.Popen(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+
+    print_info(f"vLLM process started (PID: {process.pid})")
+    return process
+
+
+def wait_for_vllm_health(process, port, max_attempts=60):
+    """Wait for vLLM server to become healthy."""
+    print_step(f"Waiting for vLLM server to be healthy on port {port}")
+    print_info("Checking health endpoint...")
+
+    for attempt in range(max_attempts):
+        try:
+            urllib.request.urlopen(f"http://localhost:{port}/health", timeout=1)
+            print_success(f"vLLM server is healthy and ready (PID: {process.pid})")
+            return True
+        except Exception:
+            if process.poll() is not None:
+                print_error("vLLM server process died during startup")
+                return False
+
+            if attempt < max_attempts - 1:
+                if attempt == 0:
+                    print_info("Waiting for vLLM to be ready (downloading model if needed)...", )
+                elif attempt % 5 == 0:
+                    print_info(f"Still waiting... ({attempt}/{max_attempts} attempts)")
+                time.sleep(2)
+            else:
+                print_error("vLLM server failed to become healthy (timeout)")
+                process.terminate()
+                return False
+
+    return False
+
+
 def start_vllm(model, port):
     """Start vLLM server using shared utilities."""
     print_step(f"Starting local vLLM server with {model} on port {port}")
@@ -372,7 +430,14 @@ def main():
             if not api_key:
                 return 1
 
-            # Step 1: Generate all samples from OpenRouter first
+            # Step 1: Start local vLLM server process in background (non-blocking)
+            # This allows it to start up in parallel while we generate OpenRouter samples
+            vllm_process = start_vllm_process(local_model, LOCAL_PORT)
+            if not vllm_process:
+                print_error("Failed to start local vLLM server process")
+                return 1
+
+            # Step 2: Generate all samples from OpenRouter (while vLLM is starting in background)
             print_step(f"Generating {test_sample_size} samples from OpenRouter")
             verification_files = []
             for i in range(test_sample_size):
@@ -389,13 +454,12 @@ def main():
 
             print_success(f"Generated all {test_sample_size} samples from OpenRouter")
 
-            # Step 2: Start local vLLM server once for all verifications
-            vllm_process = start_vllm(local_model, LOCAL_PORT)
-            if not vllm_process:
-                print_error("Failed to start local vLLM server")
+            # Step 3: Ensure vLLM server is healthy before verification
+            if not wait_for_vllm_health(vllm_process, LOCAL_PORT):
+                print_error("vLLM server failed to become healthy")
                 return 1
 
-            # Step 3: Verify all samples through the same vLLM instance
+            # Step 4: Verify all samples through the vLLM instance
             print_step(f"Verifying {len(verification_files)} samples")
             passed = 0
             failed = 0
@@ -415,7 +479,7 @@ def main():
                     failed += 1
                     print_error(f"Sample {i + 1}: FAILED")
 
-            # Step 4: Report overall results
+            # Step 5: Report overall results
             print_step("Overall Results for provider: " + provider)
             print_info(f"Total samples:   {len(verification_files)}")
             print_success(f"Passed:          {passed}")
