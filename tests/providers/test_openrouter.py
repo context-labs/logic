@@ -27,10 +27,14 @@ python tests/providers/test_openrouter.py \
 
 import argparse
 import json
+import logging
 import os
+import re
 import subprocess
 import sys
+import traceback
 from contextlib import ExitStack
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -65,8 +69,6 @@ def log_to_file(msg, prefix=""):
     """Write message to log file."""
     if LOG_FILE:
         # Strip ANSI color codes for log file
-        import re
-
         clean_msg = re.sub(r"\033\[[0-9;]+m", "", msg)
         LOG_FILE.write(f"{prefix}{clean_msg}\n")
         LOG_FILE.flush()
@@ -314,9 +316,6 @@ def main():
     cleanup_old_results()
 
     # Create log file and set up logging to always capture DEBUG level
-    import logging
-    from datetime import datetime
-
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_filename = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
 
@@ -439,8 +438,6 @@ def main():
 
         except Exception as e:
             print_error(f"Test failed with exception: {e}")
-            import traceback
-
             traceback.print_exc()
             return 1
 

@@ -5,6 +5,7 @@ Helper utilities for managing vLLM server processes during verification.
 import subprocess
 import sys
 import time
+import urllib.request
 
 import click
 
@@ -13,8 +14,6 @@ def start_vllm_server(model: str, port: int, verbose: bool = False) -> subproces
     """
     Launch a vLLM OpenAI-compatible server and wait until its health endpoint is ready.
     """
-    import urllib.request
-
     click.echo(f"\nStarting vLLM server with model {model} on port {port}...")
 
     cmd = [

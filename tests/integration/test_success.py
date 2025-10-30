@@ -12,6 +12,7 @@ This test:
 import argparse
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -234,8 +235,6 @@ def main():
 
     except Exception as e:
         print_error(f"Test failed with exception: {e}")
-        import traceback
-
         traceback.print_exc()
         return 1
 

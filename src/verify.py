@@ -11,11 +11,12 @@ import asyncio
 import json
 import logging
 import sys
+import traceback
 
 import click
 
 from .core import ResponseVerifier
-from .utils import InvalidLogprobsError
+from .models import InvalidLogprobsError
 from .vllm_utils import kill_vllm_server, start_vllm_server
 
 
@@ -240,8 +241,6 @@ def cli(
             except Exception as e:
                 click.echo(f"{RED}Verification failed: {e}{RESET}", err=True)
                 if verbose:
-                    import traceback
-
                     traceback.print_exc()
                 sys.exit(1)
 

@@ -398,8 +398,6 @@ def extract_token_id_from_item(item: dict[str, Any]) -> int | None:
     token_str = item.get("token", "")
     if token_str and isinstance(token_str, str):
         try:
-            from .core_utils import extract_token_id
-
             return extract_token_id(token_str)
         except (ValueError, Exception):
             logger.debug(f"Could not extract token_id from: {token_str}")
