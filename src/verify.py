@@ -16,9 +16,9 @@ import traceback
 import click
 
 from .core import ResponseVerifier
-from .log_utils import Logger
-from .models import InvalidLogprobsError
-from .vllm_utils import kill_vllm_server, start_vllm_server
+from .utils.log_utils import Logger
+from .utils.models import InvalidLogprobsError
+from .utils.vllm_utils import kill_vllm_server, start_vllm_server
 
 
 def setup_logging(verbose: bool):

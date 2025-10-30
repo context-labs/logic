@@ -13,9 +13,11 @@ import argparse
 import json
 import logging
 import os
+import subprocess
 import sys
 import time
 import traceback
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -24,11 +26,8 @@ from dotenv import load_dotenv
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-
-import urllib.request
-
-from src.log_utils import Logger  # noqa: E402
-from src.vllm_utils import kill_vllm_server, start_vllm_server  # noqa: E402
+from src.utils.log_utils import Logger  # noqa: E402
+from src.utils.vllm_utils import kill_vllm_server, start_vllm_server  # noqa: E402
 
 # Default Configuration
 DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.1-8b-instruct"  # OpenRouter naming

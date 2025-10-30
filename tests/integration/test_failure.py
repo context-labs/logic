@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.vllm_utils import kill_vllm_server, start_vllm_server  # noqa: E402
+from src.utils.vllm_utils import kill_vllm_server, start_vllm_server  # noqa: E402
 
 # Default Model Configuration
 DEFAULT_SAMPLING_MODEL = "Qwen/Qwen2-1.5B-Instruct"

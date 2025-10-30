@@ -4,7 +4,7 @@ Unit tests for text normalization helpers used in text-based verification.
 
 import pytest
 
-from src.core_utils import (
+from src.utils.core_utils import (
     build_text_candidate_map,
     clean_text_token,
     compute_token_char_spans,

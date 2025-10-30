@@ -4,7 +4,7 @@ Unit tests for utility functions.
 
 import pytest
 
-from src.models import (
+from src.utils.models import (
     InvalidLogprobsError,
     KSTestResult,
     LogProbPair,

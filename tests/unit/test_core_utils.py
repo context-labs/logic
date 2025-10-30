@@ -7,7 +7,7 @@ and probability calculations.
 
 import pytest
 
-from src.core_utils import (
+from src.utils.core_utils import (
     build_text_candidate_map,
     calculate_same_model_probability,
     clean_text_token,

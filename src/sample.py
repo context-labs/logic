@@ -15,7 +15,7 @@ from pathlib import Path
 import click
 from openai import OpenAI
 
-from .log_utils import Logger
+from .utils.log_utils import Logger
 
 
 @click.command()

@@ -13,8 +13,8 @@ from openai import AsyncOpenAI
 from scipy import stats
 from transformers import AutoTokenizer
 
-from .compression_utils import compress_logprobs, decompress_logprobs
-from .core_utils import (
+from .utils.compression_utils import compress_logprobs, decompress_logprobs
+from .utils.core_utils import (
     build_text_candidate_map,
     calculate_same_model_probability,
     clean_text_token,
@@ -26,7 +26,7 @@ from .core_utils import (
     soft_match_token,
     text_token_identifier,
 )
-from .models import (
+from .utils.models import (
     InvalidLogprobsError,
     KSTestResult,
     LogProbPair,

@@ -14,9 +14,8 @@ import shlex
 import subprocess
 import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, Optional
-
 
 _ANSI_ESCAPE_RE = re.compile(r"\033\[[0-9;]+m")
 
@@ -103,7 +102,10 @@ class _StreamTee(io.TextIOBase):
         return bool(getattr(self._stream, "isatty", lambda: False)())
 
     def fileno(self) -> int:  # pragma: no cover - passthrough
-        return getattr(self._stream, "fileno")()
+        if not hasattr(self._stream, "fileno"):
+            msg = "Underlying stream does not expose fileno()"
+            raise OSError(msg)
+        return self._stream.fileno()
 
     def close(self) -> None:
         # Stream tees should not close the wrapped streams. They are restored elsewhere.
@@ -148,18 +150,18 @@ class Logger:
         self._logger.setLevel(logging.DEBUG)
         self._logger.propagate = True
 
-        self._console_handler: Optional[logging.Handler] = None
-        self._file_handler: Optional[logging.Handler] = None
+        self._console_handler: logging.Handler | None = None
+        self._file_handler: logging.Handler | None = None
 
-        self._original_root_level: Optional[int] = None
+        self._original_root_level: int | None = None
         self._stdout_original = sys.stdout
         self._stderr_original = sys.stderr
 
-        self._log_file_path: Optional[Path] = None
-        self._log_file_stream: Optional[io.TextIOBase] = None
+        self._log_file_path: Path | None = None
+        self._log_file_stream: io.TextIOBase | None = None
         self._tee_lock = threading.Lock()
-        self._stdout_tee: Optional[_StreamTee] = None
-        self._stderr_tee: Optional[_StreamTee] = None
+        self._stdout_tee: _StreamTee | None = None
+        self._stderr_tee: _StreamTee | None = None
 
     # --------------------------------------------------------------------- #
     # Configuration
@@ -169,12 +171,12 @@ class Logger:
         self,
         log_file_path: Path | str,
         *,
-        console_level: Optional[int] = None,
+        console_level: int | None = None,
         file_level: int = logging.DEBUG,
         capture_stdout: bool = True,
         capture_stderr: bool = True,
         truncate: bool = False,
-        capture_loggers: Optional[Iterable[str]] = None,
+        capture_loggers: Iterable[str] | None = None,
     ) -> None:
         """
         Configure file + console logging.
@@ -286,14 +288,14 @@ class Logger:
         self,
         cmd: list[str],
         *,
-        cwd: Optional[Path | str] = None,
-        env: Optional[dict[str, str]] = None,
+        cwd: Path | str | None = None,
+        env: dict[str, str] | None = None,
         check: bool = False,
         text: bool = True,
         log_stdout_level: int = logging.DEBUG,
         log_stderr_level: int = logging.ERROR,
-        mask_values: Optional[Iterable[str]] = None,
-        description: Optional[str] = None,
+        mask_values: Iterable[str] | None = None,
+        description: str | None = None,
     ) -> subprocess.CompletedProcess:
         """
         Run a subprocess while streaming output into the logger.
@@ -364,7 +366,7 @@ class Logger:
     # Internal helpers
     # --------------------------------------------------------------------- #
 
-    def _mask_command(self, cmd: Iterable[str], mask_values: Optional[Iterable[str]]) -> list[str]:
+    def _mask_command(self, cmd: Iterable[str], mask_values: Iterable[str] | None) -> list[str]:
         if not mask_values:
             return [str(part) for part in cmd]
 
@@ -442,7 +444,7 @@ class Logger:
             self._log_file_stream.close()
             self._log_file_stream = None
 
-    def __enter__(self) -> "Logger":
+    def __enter__(self) -> Logger:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> bool:
