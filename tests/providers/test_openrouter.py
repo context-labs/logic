@@ -446,12 +446,21 @@ def main():
             logger.print_error(f"Failed:          {failed}")
             logger.print_error(f"Uncertain:       {uncertain}")
 
+            failure_rate = (failed / len(verification_files)) * 100 if verification_files else 0
+            logger.print_info(f"Failure rate:    {failure_rate:.1f}%")
+
             success_rate = (passed / len(verification_files)) * 100 if verification_files else 0
             logger.print_info(f"Success rate:    {success_rate:.1f}%")
 
             # Consider test successful if all samples passed
             if passed == len(verification_files):
                 logger.print_success("\n✓ All samples verified successfully!")
+
+            logger.print_step("Interpretation Guide:")
+            logger.print_info("  • Open Router verification relies on direct text matching which is not as reliable as token ID matching")
+            logger.print_info("  • A high pass rate is indicative of provider honesty, but it is not a guarantee")
+            logger.print_info("  • Likewise, an honest provider may still fail verification or produce uncertain results")
+            logger.print_info("  • Consider increasing the sample size to improve confidence")
 
             return 0
 
