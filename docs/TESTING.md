@@ -25,7 +25,7 @@ uv run logprob-sample \
 
 # Verify the response (should pass with same model)
 uv run logprob-verify \
-  -f .verification_results/verification_data_*.json \
+  -f .debug/verification_data_*.json \
   --verifier-endpoint http://localhost:8000/v1 \
   --verifier-model Qwen/Qwen2-1.5B-Instruct
 ```
@@ -46,7 +46,7 @@ python -m vllm.entrypoints.openai.api_server \
 
 # Verify with different model (should fail)
 uv run logprob-verify \
-  -f .verification_results/verification_data_*.json \
+  -f .debug/verification_data_*.json \
   --verifier-endpoint http://localhost:8000/v1 \
   --verifier-model meta-llama/Llama-3.1-8B-Instruct
 ```

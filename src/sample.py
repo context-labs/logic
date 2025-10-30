@@ -272,7 +272,7 @@ def cli(
         # Determine output file
         if not output:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output = f".verification_results/verification_data_{timestamp}.json"
+            output = f".debug/verification_data_{timestamp}.json"
 
         output_path = Path(output)
 

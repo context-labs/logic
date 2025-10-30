@@ -28,7 +28,7 @@ PROMPT = "Explain quantum computing in simple terms"
 ENDPOINT = f"http://localhost:{PORT}/v1"
 
 # Paths
-VERIFICATION_DIR = Path(".verification_results")
+VERIFICATION_DIR = Path(".debug")
 
 # Colors for output
 GREEN = "\033[92m"
