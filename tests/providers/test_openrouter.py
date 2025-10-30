@@ -354,13 +354,16 @@ def main():
                 logger.print_error("Failed to start local vLLM server process")
                 return 1
 
+            max_workers = min(test_sample_size, 5)  # Max 5 concurrent requests
+
             # Step 2: Generate all samples from OpenRouter (while vLLM is starting in background)
-            logger.print_step(f"Generating {test_sample_size} samples from OpenRouter with concurrency: {max_workers}")
+            logger.print_step(
+                f"Generating {test_sample_size} samples from OpenRouter with concurrency: {max_workers}"
+            )
             verification_files = []
             sample_log_files = []
 
             # Use ThreadPoolExecutor for concurrent sample generation
-            max_workers = min(test_sample_size, 5)  # Max 5 concurrent requests
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 # Submit all sample generation tasks
                 futures = {}
@@ -457,9 +460,15 @@ def main():
                 logger.print_success("\n✓ All samples verified successfully!")
 
             logger.print_step("Interpretation Guide:")
-            logger.print_info("  • Open Router verification relies on direct text matching which is not as reliable as token ID matching")
-            logger.print_info("  • A high pass rate is indicative of provider honesty, but it is not a guarantee")
-            logger.print_info("  • Likewise, an honest provider may still fail verification or produce uncertain results")
+            logger.print_info(
+                "  • Open Router verification relies on direct text matching which is not as reliable as token ID matching"
+            )
+            logger.print_info(
+                "  • A high pass rate is indicative of provider honesty, but it is not a guarantee"
+            )
+            logger.print_info(
+                "  • Likewise, an honest provider may still fail verification or produce uncertain results"
+            )
             logger.print_info("  • Consider increasing the sample size to improve confidence")
 
             return 0
