@@ -56,7 +56,7 @@ def get_openrouter_api_key(logger: Logger):
 
 
 def run_logprob_sample_openrouter(
-    openrouter_model, prompt, api_key, provider, logger: Logger, sample_log_file: Path
+    openrouter_model, prompt, api_key, provider, logger: Logger, sample_log_file: Path, output_file: Path
 ):
     """Run logprob-sample with OpenRouter."""
     cmd = [
@@ -75,6 +75,8 @@ def run_logprob_sample_openrouter(
         "--skip-token-ids",  # OpenRouter doesn't support return_tokens_as_token_ids
         "--log-file",
         str(sample_log_file),  # Subprocess writes its own log file
+        "--output",
+        str(output_file),  # Unique output file for this sample
     ]
 
     # Add provider if specified
@@ -104,36 +106,34 @@ def run_logprob_sample_openrouter(
 
     logger.print_success("Sample generated successfully via OpenRouter")
 
-    # Find the generated file
-    verification_files = sorted(VERIFICATION_DIR.glob("verification_data_*.json"))
-    if verification_files:
-        latest_file = verification_files[-1]
-        logger.print_info(f"Generated file: {latest_file}")
-
-        # Verify that logprobs were actually returned
-        try:
-            with open(latest_file) as f:
-                data = json.load(f)
-                logprobs = data.get("response", {}).get("logprobs", {})
-                content = logprobs.get("content", [])
-
-                if not content or len(content) == 0:
-                    logger.print_error("OpenRouter did not return logprobs data!")
-                    logger.print_info("Possible causes:")
-                    logger.print_info("  - The model or provider doesn't support logprobs")
-                    logger.print_info("  - The API key doesn't have access to logprobs")
-                    logger.print_info("  - Try a different model that explicitly supports logprobs")
-                    return None
-
-                logger.print_success(f"Verified: {len(content)} tokens with logprobs")
-        except Exception as e:
-            logger.print_error(f"Failed to validate logprobs: {e}")
-            return None
-
-        return latest_file
-    else:
-        logger.print_error("No verification file found")
+    # Verify the output file was created and has logprobs
+    if not output_file.exists():
+        logger.print_error(f"Output file not found: {output_file}")
         return None
+
+    logger.print_info(f"Generated file: {output_file}")
+
+    # Verify that logprobs were actually returned
+    try:
+        with open(output_file) as f:
+            data = json.load(f)
+            logprobs = data.get("response", {}).get("logprobs", {})
+            content = logprobs.get("content", [])
+
+            if not content or len(content) == 0:
+                logger.print_error("OpenRouter did not return logprobs data!")
+                logger.print_info("Possible causes:")
+                logger.print_info("  - The model or provider doesn't support logprobs")
+                logger.print_info("  - The API key doesn't have access to logprobs")
+                logger.print_info("  - Try a different model that explicitly supports logprobs")
+                return None
+
+            logger.print_success(f"Verified: {len(content)} tokens with logprobs")
+    except Exception as e:
+        logger.print_error(f"Failed to validate logprobs: {e}")
+        return None
+
+    return output_file
 
 
 def start_vllm_process(model, port, logger: Logger):
@@ -355,8 +355,9 @@ def main():
                 # Submit all sample generation tasks
                 futures = {}
                 for i in range(test_sample_size):
-                    # Create separate log file for each sample to avoid interleaving
+                    # Create separate log file and output file for each sample to avoid conflicts
                     sample_log_file_i = VERIFICATION_DIR / f"log_sample_{timestamp}_{i}.txt"
+                    output_file_i = VERIFICATION_DIR / f"verification_data_{timestamp}_{i}.json"
                     sample_log_files.append(sample_log_file_i)
 
                     future = executor.submit(
@@ -367,6 +368,7 @@ def main():
                         provider,
                         logger,
                         sample_log_file_i,
+                        output_file_i,
                     )
                     futures[future] = i
 
