@@ -10,15 +10,18 @@ This test:
 """
 
 import argparse
+import logging
 import subprocess
 import sys
 import traceback
+from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.utils.log_utils import Logger  # noqa: E402
 from src.utils.vllm_utils import kill_vllm_server, start_vllm_server  # noqa: E402
 
 # Default Configuration
@@ -30,69 +33,44 @@ ENDPOINT = f"http://localhost:{PORT}/v1"
 # Paths
 VERIFICATION_DIR = Path(".debug")
 
-# Colors for output
-GREEN = "\033[92m"
-RED = "\033[91m"
-YELLOW = "\033[93m"
-BLUE = "\033[94m"
-RESET = "\033[0m"
 
-
-def print_step(msg):
-    """Print a step message."""
-    print(f"\n{BLUE}>>> {msg}{RESET}")
-
-
-def print_success(msg):
-    """Print a success message."""
-    print(f"{GREEN}✓ {msg}{RESET}")
-
-
-def print_error(msg):
-    """Print an error message."""
-    print(f"{RED}✗ {msg}{RESET}")
-
-
-def print_info(msg):
-    """Print an info message."""
-    print(f"{YELLOW}  {msg}{RESET}")
-
-
-def cleanup_old_results():
+def cleanup_old_results(logger: Logger):
     """Clean up old verification results."""
     if VERIFICATION_DIR.exists():
         for f in VERIFICATION_DIR.glob("verification_data_*.json"):
             f.unlink()
-        print_info("Cleaned up old verification results")
+        for f in VERIFICATION_DIR.glob("log_*.txt"):
+            f.unlink()
+        logger.print_info("Cleaned up old verification results")
 
 
-def start_vllm(model, port):
+def start_vllm(model, port, logger: Logger):
     """Start vLLM server using shared utilities."""
-    print_step(f"Starting vLLM server with {model} on port {port}")
-    print_info("Waiting for server to start...")
+    logger.print_step(f"Starting vLLM server with {model} on port {port}")
+    logger.print_info("Waiting for server to start...")
     try:
         process = start_vllm_server(model, port, verbose=False)
     except SystemExit:
-        print_error("Server failed to start")
+        logger.print_error("Server failed to start")
         return None
 
-    print_success("vLLM server started successfully")
+    logger.print_success("vLLM server started successfully")
     return process
 
 
-def kill_vllm(process):
+def kill_vllm(process, logger: Logger):
     """Kill vLLM server process using shared utilities."""
     if not process:
         return
 
-    print_step("Stopping vLLM server")
+    logger.print_step("Stopping vLLM server")
     kill_vllm_server(process, verbose=False)
-    print_success("vLLM server stopped")
+    logger.print_success("vLLM server stopped")
 
 
-def run_logprob_sample(endpoint, model, prompt):
+def run_logprob_sample(endpoint, model, prompt, logger: Logger, log_file: Path):
     """Run logprob-sample command."""
-    print_step("Running logprob-sample")
+    logger.print_step("Running logprob-sample")
 
     cmd = [
         "uv",
@@ -104,33 +82,37 @@ def run_logprob_sample(endpoint, model, prompt):
         model,
         "--prompt",
         prompt,
+        "--log-file",
+        str(log_file),
     ]
 
-    print_info(f"Command: {' '.join(cmd)}")
+    logger.print_info(f"Command: {' '.join(cmd)}")
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
     if result.returncode != 0:
-        print_error(f"logprob-sample failed with exit code {result.returncode}")
-        print_error(f"stderr: {result.stderr}")
+        logger.print_error(f"logprob-sample failed with exit code {result.returncode}")
+        logger.print_error(f"stderr: {result.stderr}")
         return None
 
-    print_success("Sample generated successfully")
+    logger.print_success("Sample generated successfully")
 
     # Find the generated file
     verification_files = sorted(VERIFICATION_DIR.glob("verification_data_*.json"))
     if verification_files:
         latest_file = verification_files[-1]
-        print_info(f"Generated file: {latest_file}")
+        logger.print_info(f"Generated file: {latest_file}")
         return latest_file
     else:
-        print_error("No verification file found")
+        logger.print_error("No verification file found")
         return None
 
 
-def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
+def run_logprob_verify(
+    verification_file, verifier_endpoint, verifier_model, logger: Logger, log_file: Path
+):
     """Run logprob-verify command."""
-    print_step("Running logprob-verify")
+    logger.print_step("Running logprob-verify")
 
     cmd = [
         "uv",
@@ -144,17 +126,19 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model):
         verifier_model,
         "--n-samples",
         "30",
+        "--log-file",
+        str(log_file),
     ]
 
-    print_info(f"Command: {' '.join(cmd)}")
+    logger.print_info(f"Command: {' '.join(cmd)}")
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
-    print_info("Verification output:")
+    logger.print_info("Verification output:")
     print(result.stdout)
 
     if result.stderr:
-        print_info("stderr:")
+        logger.print_info("stderr:")
         print(result.stderr)
 
     return result
@@ -187,65 +171,93 @@ def main():
         args.verifier_model or sampling_model
     )  # Use sampling model if verifier not specified
 
-    print(f"\n{'=' * 60}")
-    print("Integration Test: SUCCESSFUL VERIFICATION (Same Model)")
-    print(f"{'=' * 60}")
-    print_info(f"Sampling Model:     {sampling_model}")
-    print_info(f"Verification Model: {verifier_model}")
+    # Create verification directory
+    VERIFICATION_DIR.mkdir(exist_ok=True)
 
-    vllm_process = None
+    # Create log files
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    test_log_file = VERIFICATION_DIR / f"log_test_{timestamp}.txt"
+    sample_log_file = VERIFICATION_DIR / f"log_sample_{timestamp}.txt"
+    verify_log_file = VERIFICATION_DIR / f"log_verify_{timestamp}.txt"
 
-    try:
-        # Clean up old results
-        cleanup_old_results()
+    with Logger(enable_colors=True) as logger:
+        logger.setup_file_logging(
+            test_log_file,
+            console_level=logging.INFO,
+            capture_stdout=True,
+            capture_stderr=True,
+            truncate=True,
+        )
 
-        # Start vLLM server
-        vllm_process = start_vllm(sampling_model, PORT)
-        if not vllm_process:
-            print_error("Failed to start vLLM server")
-            return 1
+        header = f"\n{'=' * 60}\nIntegration Test: SUCCESSFUL VERIFICATION (Same Model)\n{'=' * 60}"
+        logger.print(header)
 
-        # Run logprob-sample
-        verification_file = run_logprob_sample(ENDPOINT, sampling_model, PROMPT)
-        if not verification_file:
-            print_error("Failed to generate verification data")
-            return 1
+        logger.print_info(f"Test log:         {test_log_file}")
+        logger.print_info(f"Sample log:       {sample_log_file}")
+        logger.print_info(f"Verify log:       {verify_log_file}")
+        logger.print_info(f"Sampling Model:     {sampling_model}")
+        logger.print_info(f"Verification Model: {verifier_model}")
 
-        # Run logprob-verify
-        result = run_logprob_verify(verification_file, ENDPOINT, verifier_model)
+        vllm_process = None
 
-        # Parse the verification file to get the results
-        print_step("Checking verification results")
+        try:
+            # Clean up old results
+            cleanup_old_results(logger)
 
-        # The verify command returns exit code 0 for pass, 1 for fail, 2 for uncertain
-        if result.returncode == 0:
-            print_success("Verification PASSED (exit code 0)")
-            print_success("Test completed successfully!")
-            return 0
-        elif result.returncode == 2:
-            print_error("Verification UNCERTAIN (exit code 2)")
-            print_error(
-                "This might happen with small models. Consider using larger models or more samples."
+            # Start vLLM server
+            vllm_process = start_vllm(sampling_model, PORT, logger)
+            if not vllm_process:
+                logger.print_error("Failed to start vLLM server")
+                return 1
+
+            # Run logprob-sample
+            verification_file = run_logprob_sample(
+                ENDPOINT, sampling_model, PROMPT, logger, sample_log_file
             )
+            if not verification_file:
+                logger.print_error("Failed to generate verification data")
+                return 1
+
+            # Run logprob-verify
+            result = run_logprob_verify(
+                verification_file, ENDPOINT, verifier_model, logger, verify_log_file
+            )
+
+            # Parse the verification file to get the results
+            logger.print_step("Checking verification results")
+
+            # The verify command returns exit code 0 for pass, 1 for fail, 2 for uncertain
+            if result.returncode == 0:
+                logger.print_success("Verification PASSED (exit code 0)")
+                logger.print_success("Test completed successfully!")
+                return 0
+            elif result.returncode == 2:
+                logger.print_error("Verification UNCERTAIN (exit code 2)")
+                logger.print_error(
+                    "This might happen with small models. Consider using larger models or more samples."
+                )
+                return 1
+            else:
+                logger.print_error(f"Verification FAILED (exit code {result.returncode})")
+                logger.print_error("Expected: PASS (same model should verify successfully)")
+                return 1
+
+        except Exception as e:
+            logger.print_error(f"Test failed with exception: {e}")
+            traceback.print_exc()
             return 1
-        else:
-            print_error(f"Verification FAILED (exit code {result.returncode})")
-            print_error("Expected: PASS (same model should verify successfully)")
-            return 1
 
-    except Exception as e:
-        print_error(f"Test failed with exception: {e}")
-        traceback.print_exc()
-        return 1
+        finally:
+            # Clean up
+            if vllm_process:
+                kill_vllm(vllm_process, logger)
 
-    finally:
-        # Clean up
-        if vllm_process:
-            kill_vllm(vllm_process)
-
-        print(f"\n{'=' * 60}")
-        print("Test completed")
-        print(f"{'=' * 60}\n")
+            footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
+            logger.print(footer)
+            logger.print_step("Debug logs written to:")
+            logger.print_info(f"Test log: {test_log_file}")
+            logger.print_info(f"Sample log: {sample_log_file}")
+            logger.print_info(f"Verify log: {verify_log_file}")
 
 
 if __name__ == "__main__":
