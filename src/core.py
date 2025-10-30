@@ -68,6 +68,7 @@ class ResponseVerifier:
 
         self.client = AsyncOpenAI(base_url=model_endpoint, api_key=api_key)
 
+        # TODO[@Amar]: Review the following.
         # Determine if this is a special model that needs trust_remote_code
         is_schematron_model = "schematron" in model_name.lower()
 
