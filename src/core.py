@@ -3,6 +3,7 @@ Core verification logic for comparing log probability distributions.
 """
 
 import asyncio
+import inspect
 import logging
 import random
 from typing import Any
@@ -306,18 +307,37 @@ class ResponseVerifier:
 
             # Read stream response
             first_chunk = None
-            async for chunk in response:
-                try:
-                    cd = chunk.model_dump()
-                    top_lp = get_nested(
-                        cd, ["choices", 0, "logprobs", "content", 0, "top_logprobs"], []
-                    )
-                    if isinstance(top_lp, list) and len(top_lp) > 0:
-                        first_chunk = chunk
-                        break
-                except Exception as e:
-                    logger.error(f"Error getting first chunk: {e}")
-                    continue
+            try:
+                async for chunk in response:
+                    try:
+                        cd = chunk.model_dump()
+                        top_lp = get_nested(
+                            cd, ["choices", 0, "logprobs", "content", 0, "top_logprobs"], []
+                        )
+                        if isinstance(top_lp, list) and len(top_lp) > 0:
+                            first_chunk = chunk
+                            break
+                    except Exception as e:
+                        logger.error(f"Error getting first chunk: {e}")
+                        continue
+            finally:
+                close_coro = getattr(response, "aclose", None)
+                if callable(close_coro):
+                    try:
+                        await close_coro()
+                    except Exception as close_exc:
+                        logger.debug("Failed to close streaming response cleanly: %s", close_exc)
+                else:
+                    close_fn = getattr(response, "close", None)
+                    if callable(close_fn):
+                        try:
+                            maybe = close_fn()
+                            if inspect.isawaitable(maybe):
+                                await maybe
+                        except Exception as close_exc:
+                            logger.debug(
+                                "Failed to close streaming response cleanly: %s", close_exc
+                            )
 
             if not first_chunk:
                 logger.warning("No first chunk found")
