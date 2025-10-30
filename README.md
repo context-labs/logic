@@ -70,11 +70,12 @@ uv run logprob-verify --help
 
 ```bash
 task install                  # Install dependencies
-task test                     # Run tests
+task test                     # Run unit tests
 task test:integration         # Run integration tests
 task lint                     # Check code quality
 task lint:fix                 # Auto-fix linting issues
 task format                   # Format code
+task check                    # Run linting and tests
 task clean                    # Clean generated files
 task update:deps              # Update dependencies
 ```
