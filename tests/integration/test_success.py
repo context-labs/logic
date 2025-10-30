@@ -31,15 +31,15 @@ PROMPT = "Explain quantum computing in simple terms"
 ENDPOINT = f"http://localhost:{PORT}/v1"
 
 # Paths
-VERIFICATION_DIR = Path(".debug")
+DEBUG_DIR = Path(".debug")
 
 
 def cleanup_old_results(logger: Logger):
     """Clean up old verification results."""
-    if VERIFICATION_DIR.exists():
-        for f in VERIFICATION_DIR.glob("verification_data_*.json"):
+    if DEBUG_DIR.exists():
+        for f in DEBUG_DIR.glob("verification_data_*.json"):
             f.unlink()
-        for f in VERIFICATION_DIR.glob("log_*.txt"):
+        for f in DEBUG_DIR.glob("log_*.txt"):
             f.unlink()
         logger.print_info("Cleaned up old verification results")
 
@@ -98,7 +98,7 @@ def run_logprob_sample(endpoint, model, prompt, logger: Logger, log_file: Path):
     logger.print_success("Sample generated successfully")
 
     # Find the generated file
-    verification_files = sorted(VERIFICATION_DIR.glob("verification_data_*.json"))
+    verification_files = sorted(DEBUG_DIR.glob("verification_data_*.json"))
     if verification_files:
         latest_file = verification_files[-1]
         logger.print_info(f"Generated file: {latest_file}")
@@ -172,13 +172,13 @@ def main():
     )  # Use sampling model if verifier not specified
 
     # Create verification directory
-    VERIFICATION_DIR.mkdir(exist_ok=True)
+    DEBUG_DIR.mkdir(exist_ok=True)
 
     # Create log files
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    test_log_file = VERIFICATION_DIR / f"log_test_{timestamp}.txt"
-    sample_log_file = VERIFICATION_DIR / f"log_sample_{timestamp}.txt"
-    verify_log_file = VERIFICATION_DIR / f"log_verify_{timestamp}.txt"
+    test_log_file = DEBUG_DIR / f"log_test_{timestamp}.txt"
+    sample_log_file = DEBUG_DIR / f"log_sample_{timestamp}.txt"
+    verify_log_file = DEBUG_DIR / f"log_verify_{timestamp}.txt"
 
     with Logger(enable_colors=True) as logger:
         logger.setup_file_logging(

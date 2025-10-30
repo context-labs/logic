@@ -39,7 +39,7 @@ LOCAL_ENDPOINT = f"http://localhost:{LOCAL_PORT}/v1"
 PROMPT = "Explain quantum computing in simple terms"
 
 # Paths
-VERIFICATION_DIR = Path(".debug")
+DEBUG_DIR = Path(".debug")
 
 
 def get_openrouter_api_key(logger: Logger):
@@ -295,20 +295,20 @@ def main():
     provider = args.provider
 
     # Create verification directory
-    VERIFICATION_DIR.mkdir(exist_ok=True)
+    DEBUG_DIR.mkdir(exist_ok=True)
 
     # Clean up old files first (before creating new log files)
-    if VERIFICATION_DIR.exists():
-        for f in VERIFICATION_DIR.glob("verification_data_*.json"):
+    if DEBUG_DIR.exists():
+        for f in DEBUG_DIR.glob("verification_data_*.json"):
             f.unlink()
-        for f in VERIFICATION_DIR.glob("log_*.txt"):
+        for f in DEBUG_DIR.glob("log_*.txt"):
             f.unlink()
 
     # Create log files
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    test_log_file = VERIFICATION_DIR / f"log_test_{timestamp}.txt"
-    sample_log_file = VERIFICATION_DIR / f"log_sample_{timestamp}.txt"
-    verify_log_file = VERIFICATION_DIR / f"log_verify_{timestamp}.txt"
+    test_log_file = DEBUG_DIR / f"log_test_{timestamp}.txt"
+    sample_log_file = DEBUG_DIR / f"log_sample_{timestamp}.txt"
+    verify_log_file = DEBUG_DIR / f"log_verify_{timestamp}.txt"
 
     with Logger(enable_colors=True) as logger:
         logger.setup_file_logging(
@@ -369,8 +369,8 @@ def main():
                 futures = {}
                 for i in range(test_sample_size):
                     # Create separate log file and output file for each sample to avoid conflicts
-                    sample_log_file_i = VERIFICATION_DIR / f"log_sample_{timestamp}_{i}.txt"
-                    output_file_i = VERIFICATION_DIR / f"verification_data_{timestamp}_{i}.json"
+                    sample_log_file_i = DEBUG_DIR / f"log_sample_{timestamp}_{i}.txt"
+                    output_file_i = DEBUG_DIR / f"verification_data_{timestamp}_{i}.json"
                     sample_log_files.append(sample_log_file_i)
 
                     future = executor.submit(
@@ -455,11 +455,15 @@ def main():
             # Consider test successful if all samples passed
             if passed == len(verification_files):
                 logger.print("")
-                logger.print_success("All samples verified successfully! This strongly indicates the sampled model is the same as the verifier model.")
+                logger.print_success(
+                    "All samples verified successfully! This strongly indicates the sampled model is the same as the verifier model."
+                )
 
             if failed == len(verification_files):
                 logger.print("")
-                logger.print_error("All samples failed verification - it's very unlikely the sampled model is the same as the verifier model.")
+                logger.print_error(
+                    "All samples failed verification - it's very unlikely the sampled model is the same as the verifier model."
+                )
 
             logger.print_step("Interpretation Guide:")
             logger.print_info(
