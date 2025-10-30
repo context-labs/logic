@@ -69,10 +69,11 @@ uv run logprob-verify --help
 ## Development
 
 ```bash
+task install                  # Install dependencies
 task test                     # Run tests
 task test:integration         # Run integration tests
 task lint                     # Check code quality
-task lint:fix                  # Auto-fix linting issues
+task lint:fix                 # Auto-fix linting issues
 task format                   # Format code
 task clean                    # Clean generated files
 task update:deps              # Update dependencies

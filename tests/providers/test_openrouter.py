@@ -240,6 +240,10 @@ def run_logprob_verify(
     logger.print_step("Running logprob-verify with local vLLM")
     result = subprocess.run(cmd, capture_output=True, text=True)
 
+    # Print stdout to show statistical metrics from click.echo
+    if result.stdout:
+        logger.print(result.stdout)
+
     if result.returncode != 0 and result.stderr:
         logger.print_error(f"Error: {result.stderr}")
 
