@@ -284,11 +284,7 @@ def main():
     if VERIFICATION_DIR.exists():
         for f in VERIFICATION_DIR.glob("verification_data_*.json"):
             f.unlink()
-        for f in VERIFICATION_DIR.glob("test_log_*.txt"):
-            f.unlink()
-        for f in VERIFICATION_DIR.glob("sample_log_*.txt"):
-            f.unlink()
-        for f in VERIFICATION_DIR.glob("verify_log_*.txt"):
+        for f in VERIFICATION_DIR.glob("log_*.txt"):
             f.unlink()
 
     # Create log files
