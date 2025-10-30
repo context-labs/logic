@@ -11,6 +11,7 @@ from src.utils.core_utils import (
     build_text_candidate_map,
     calculate_same_model_probability,
     clean_text_token,
+    compute_text_up_to_position,
     compute_token_char_spans,
     extract_token_id,
     get_nested,
@@ -529,6 +530,160 @@ class TestCalculateSameModelProbability:
         # Should be in uncertain range
         assert 0.1 < prob1 < 0.9
         assert 0.1 < prob2 < 0.9
+
+
+class TestComputeTextUpToPosition:
+    """Tests for compute_text_up_to_position function."""
+
+    def test_with_response_content_and_char_spans(self):
+        """Test normal case with both response_content and token_char_spans."""
+        response_content = "Hello world! This is a test."
+        assistant_tokens = ["Hello", " world"]
+        token_char_spans = [(0, 5), (5, 11), (11, 12), (12, 13)]
+        position = 2
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=response_content,
+            token_char_spans=token_char_spans,
+        )
+
+        # Should extract up to position 2, which starts at char index 11
+        assert result == "Hello world"
+
+    def test_with_response_content_no_char_spans(self):
+        """Test fallback when token_char_spans is not available."""
+        response_content = "Hello world test"
+        assistant_tokens = ["Hello", " world"]
+        position = 2
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=response_content,
+            token_char_spans=None,
+        )
+
+        # Should reconstruct text from tokens and use that length
+        # "Hello" + " world" = 11 chars, so extract first 11 chars
+        assert result == "Hello world"
+
+    def test_char_position_exceeds_content_length(self, caplog):
+        """Test fallback when char_position exceeds response_content length."""
+        response_content = "Short"
+        # assistant_message_tokens contains tokens up to (not including) position
+        assistant_tokens = ["This", " is", " a", " very", " long"]
+        # Char spans that go beyond content length
+        token_char_spans = [(0, 4), (4, 7), (7, 10), (10, 20), (20, 30), (30, 40)]
+        position = 5
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=response_content,
+            token_char_spans=token_char_spans,
+        )
+
+        # Should fall back to joining tokens
+        assert result == "This is a very long"
+        # Should log a warning
+        assert "exceeds content length" in caplog.text
+
+    def test_without_response_content(self):
+        """Test simple token joining when no response_content provided."""
+        assistant_tokens = ["Hello", " ", "world", "!"]
+        position = 2
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=None,
+            token_char_spans=None,
+        )
+
+        # Should simply join the tokens
+        assert result == "Hello world!"
+
+    def test_empty_tokens(self):
+        """Test with empty token list."""
+        result = compute_text_up_to_position(
+            position=0,
+            assistant_message_tokens=[],
+            response_content="Some content",
+            token_char_spans=[],
+        )
+
+        # Should return empty string for position 0 with empty tokens
+        assert result == ""
+
+    def test_position_zero_with_content(self):
+        """Test position 0 returns content up to first token."""
+        response_content = "Hello world"
+        assistant_tokens = []
+        token_char_spans = [(0, 5), (5, 11)]
+        position = 0
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=response_content,
+            token_char_spans=token_char_spans,
+        )
+
+        # Position 0 should return empty string (nothing before first token)
+        assert result == ""
+
+    def test_position_out_of_span_range(self):
+        """Test when position exceeds token_char_spans length."""
+        response_content = "Hello world test"
+        assistant_tokens = ["Hello", " world", " test"]
+        token_char_spans = [(0, 5), (5, 11)]  # Only 2 spans for 3 tokens
+        position = 3  # Beyond spans
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=response_content,
+            token_char_spans=token_char_spans,
+        )
+
+        # Should fall back to reconstructed text
+        assert result == "Hello world test"
+
+    def test_with_whitespace_tokens(self):
+        """Test handling of whitespace-only tokens."""
+        response_content = "A  B  C"
+        assistant_tokens = ["A", "  ", "B"]
+        token_char_spans = [(0, 1), (1, 3), (3, 4), (4, 6), (6, 7)]
+        position = 3
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=response_content,
+            token_char_spans=token_char_spans,
+        )
+
+        # Should extract up to position 3
+        assert result == "A  B"
+
+    def test_with_unicode_content(self):
+        """Test handling of unicode characters."""
+        response_content = "Hello 世界! 🌍"
+        assistant_tokens = ["Hello", " 世界"]
+        token_char_spans = [(0, 5), (5, 8), (8, 9), (9, 10), (10, 11)]
+        position = 2
+
+        result = compute_text_up_to_position(
+            position=position,
+            assistant_message_tokens=assistant_tokens,
+            response_content=response_content,
+            token_char_spans=token_char_spans,
+        )
+
+        # Should correctly handle unicode
+        assert result == "Hello 世界"
 
 
 if __name__ == "__main__":

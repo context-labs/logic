@@ -482,3 +482,59 @@ def extract_token_id(token_id_str: str) -> int:
         return int(id_str)
     except Exception as e:
         raise ValueError(f"Invalid token_id string format: {token_id_str}") from e
+
+
+def compute_text_up_to_position(
+    position: int,
+    assistant_message_tokens: list[str],
+    response_content: str | None = None,
+    token_char_spans: list[tuple[int, int]] | None = None,
+) -> str:
+    """
+    Compute the assistant message text up to a given token position.
+
+    In text-based matching mode, this function handles response content alignment
+    by computing the character position and extracting the appropriate substring.
+
+    Args:
+        position: Current token position (0-indexed)
+        assistant_message_tokens: List of assistant message tokens up to (but not including) position
+        response_content: Optional full response content to extract from
+        token_char_spans: Optional character spans for each token
+
+    Returns:
+        Text content up to the given position
+
+    Note:
+        - If response_content and token_char_spans are available, uses precise character positions
+        - If only response_content is available, reconstructs position from tokens
+        - If neither available, joins tokens directly
+    """
+    if response_content is not None:
+        # Best approach: use actual response content up to this token position
+        if token_char_spans and position < len(token_char_spans):
+            # Use the precise character position from token_char_spans
+            char_position = token_char_spans[position][0]
+            logger.debug(
+                f"Using token_char_spans for position {position}: char_position={char_position}"
+            )
+        else:
+            # Fallback: Build cumulative text by joining tokens to find character position
+            reconstructed_text = "".join(assistant_message_tokens)
+            char_position = len(reconstructed_text)
+            logger.debug(
+                f"Using reconstructed text for position {position}: char_position={char_position}"
+            )
+
+        # Use actual content up to this character position
+        if char_position <= len(response_content):
+            return response_content[:char_position]
+        else:
+            # Fallback: use reconstructed if content seems too short
+            logger.warning(
+                f"Character position {char_position} exceeds content length {len(response_content)}, using reconstructed text"
+            )
+            return "".join(assistant_message_tokens)
+    else:
+        # No response_content: use raw token strings
+        return "".join(assistant_message_tokens)
