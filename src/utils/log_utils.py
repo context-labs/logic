@@ -10,8 +10,6 @@ from __future__ import annotations
 import io
 import logging
 import re
-import shlex
-import subprocess
 import sys
 import threading
 from collections.abc import Iterable
@@ -296,108 +294,8 @@ class Logger:
             self._log_file_stream.flush()
 
     # --------------------------------------------------------------------- #
-    # Subprocess helpers
-    # --------------------------------------------------------------------- #
-
-    def run_subprocess(
-        self,
-        cmd: list[str],
-        *,
-        cwd: Path | str | None = None,
-        env: dict[str, str] | None = None,
-        check: bool = False,
-        text: bool = True,
-        log_stdout_level: int = logging.DEBUG,
-        log_stderr_level: int = logging.ERROR,
-        mask_values: Iterable[str] | None = None,
-        description: str | None = None,
-    ) -> subprocess.CompletedProcess:
-        """
-        Run a subprocess while streaming output into the logger.
-
-        Args:
-            cmd: Command to execute.
-            cwd: Working directory for the process.
-            env: Environment overrides.
-            check: Raise CalledProcessError if the command fails.
-            text: Capture text output (default).
-            log_stdout_level: Logging level for stdout lines.
-            log_stderr_level: Logging level for stderr lines.
-            mask_values: Iterable of secrets to redact when logging the command.
-            description: Optional step description printed before execution.
-        """
-        masked_cmd = self._mask_command(cmd, mask_values)
-        command_display = shlex.join(masked_cmd)
-
-        if description:
-            self.print_step(description)
-        self.print_info(f"Command: {command_display}")
-
-        process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=str(cwd) if cwd else None,
-            env=env,
-            text=text,
-        )
-
-        stdout_lines: list[str] = []
-        stderr_lines: list[str] = []
-
-        def _reader(stream, buffer: list[str], level: int) -> None:
-            if not stream:
-                return
-            for line in stream:
-                if text:
-                    buffer.append(line)
-                    self._emit(level, line.rstrip("\n"), skip_console=(level < self.console_level))
-                else:
-                    buffer.append(line)
-                    self._emit(level, repr(line), skip_console=(level < self.console_level))
-
-        threads = [
-            threading.Thread(
-                target=_reader, args=(process.stdout, stdout_lines, log_stdout_level), daemon=True
-            ),
-            threading.Thread(
-                target=_reader, args=(process.stderr, stderr_lines, log_stderr_level), daemon=True
-            ),
-        ]
-        for thread in threads:
-            thread.start()
-
-        returncode = process.wait()
-        for thread in threads:
-            thread.join()
-
-        stdout = "".join(stdout_lines) if text else b"".join(stdout_lines)
-        stderr = "".join(stderr_lines) if text else b"".join(stderr_lines)
-
-        completed = subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=stderr)
-
-        if check and returncode:
-            raise subprocess.CalledProcessError(returncode, cmd, output=stdout, stderr=stderr)
-
-        return completed
-
-    # --------------------------------------------------------------------- #
     # Internal helpers
     # --------------------------------------------------------------------- #
-
-    def _mask_command(self, cmd: Iterable[str], mask_values: Iterable[str] | None) -> list[str]:
-        if not mask_values:
-            return [str(part) for part in cmd]
-
-        masks = [str(value) for value in mask_values if value]
-        masked: list[str] = []
-        for part in cmd:
-            part_str = str(part)
-            for secret in masks:
-                if secret:
-                    part_str = part_str.replace(secret, "<hidden>")
-            masked.append(part_str)
-        return masked
 
     def _emit(
         self,

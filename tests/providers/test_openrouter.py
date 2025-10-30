@@ -41,16 +41,6 @@ PROMPT = "Explain quantum computing in simple terms"
 VERIFICATION_DIR = Path(".debug")
 
 
-def cleanup_old_results(logger: Logger):
-    """Clean up old verification results and log files."""
-    if VERIFICATION_DIR.exists():
-        for f in VERIFICATION_DIR.glob("verification_data_*.json"):
-            f.unlink()
-        for f in VERIFICATION_DIR.glob("test_log_*.txt"):
-            f.unlink()
-        logger.print_info("Cleaned up old verification results and log files")
-
-
 def get_openrouter_api_key(logger: Logger):
     """Get OpenRouter API key from environment."""
     api_key = os.environ.get("OPENROUTER_API_KEY")
@@ -64,7 +54,7 @@ def get_openrouter_api_key(logger: Logger):
     return api_key
 
 
-def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, logger: Logger, log_file: Path):
+def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, logger: Logger, sample_log_file: Path):
     """Run logprob-sample with OpenRouter."""
     cmd = [
         "uv",
@@ -81,7 +71,7 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, l
         "--no-stream",  # OpenRouter may not return logprobs in streaming mode
         "--skip-token-ids",  # OpenRouter doesn't support return_tokens_as_token_ids
         "--log-file",
-        str(log_file),  # Pass log file to capture subprocess logs
+        str(sample_log_file),  # Subprocess writes its own log file
     ]
 
     # Add provider if specified
@@ -93,16 +83,13 @@ def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, l
         logger.print_info(f"Provider: {provider}")
     logger.print_info(f"Prompt length: {len(prompt)} characters")
 
-    result = logger.run_subprocess(
-        cmd,
-        mask_values=[api_key],
-        log_stdout_level=logging.DEBUG,
-        log_stderr_level=logging.ERROR,
-        description="Running logprob-sample with OpenRouter",
-    )
+    logger.print_step("Running logprob-sample with OpenRouter")
+    result = subprocess.run(cmd, capture_output=True, text=True)
 
     if result.returncode != 0:
         logger.print_error(f"logprob-sample failed with exit code {result.returncode}")
+        if result.stderr:
+            logger.print_error(f"Error: {result.stderr}")
         logger.print_info("This might be an OpenRouter API issue. Try testing the API directly:")
         logger.print_info(f"  curl -X POST {OPENROUTER_ENDPOINT}/chat/completions \\")
         logger.print_info("    -H 'Authorization: Bearer YOUR_KEY' \\")
@@ -225,7 +212,7 @@ def kill_vllm(process, logger: Logger):
     logger.print_success("vLLM server stopped")
 
 
-def run_logprob_verify(verification_file, verifier_endpoint, verifier_model, logger: Logger, log_file: Path):
+def run_logprob_verify(verification_file, verifier_endpoint, verifier_model, logger: Logger, verify_log_file: Path):
     """Run logprob-verify command."""
     cmd = [
         "uv",
@@ -239,16 +226,15 @@ def run_logprob_verify(verification_file, verifier_endpoint, verifier_model, log
         verifier_model,
         "--text-only-matching",  # OpenRouter doesn't provide token IDs
         "--log-file",
-        str(log_file),  # Pass log file to capture subprocess logs
+        str(verify_log_file),  # Subprocess writes its own log file
     ]
 
     logger.print_info(f"Local Verifier Model: {verifier_model}")
-    result = logger.run_subprocess(
-        cmd,
-        log_stdout_level=logging.DEBUG,
-        log_stderr_level=logging.ERROR,
-        description="Running logprob-verify with local vLLM",
-    )
+    logger.print_step("Running logprob-verify with local vLLM")
+    result = subprocess.run(cmd, capture_output=True, text=True)
+
+    if result.returncode != 0 and result.stderr:
+        logger.print_error(f"Error: {result.stderr}")
 
     return result
 
@@ -294,21 +280,31 @@ def main():
     # Create verification directory
     VERIFICATION_DIR.mkdir(exist_ok=True)
 
-    # Create log file and set up logger
+    # Clean up old files first (before creating new log files)
+    if VERIFICATION_DIR.exists():
+        for f in VERIFICATION_DIR.glob("verification_data_*.json"):
+            f.unlink()
+        for f in VERIFICATION_DIR.glob("test_log_*.txt"):
+            f.unlink()
+        for f in VERIFICATION_DIR.glob("sample_log_*.txt"):
+            f.unlink()
+        for f in VERIFICATION_DIR.glob("verify_log_*.txt"):
+            f.unlink()
+
+    # Create log files
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_filename = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
+    test_log_file = VERIFICATION_DIR / f"test_log_{timestamp}.txt"
+    sample_log_file = VERIFICATION_DIR / f"sample_log_{timestamp}.txt"
+    verify_log_file = VERIFICATION_DIR / f"verify_log_{timestamp}.txt"
 
     with Logger(enable_colors=True) as logger:
         logger.setup_file_logging(
-            log_filename,
+            test_log_file,
             console_level=logging.INFO,
             capture_stdout=True,
             capture_stderr=True,
             truncate=True,
         )
-
-        # Clean up old files
-        cleanup_old_results(logger)
 
         # Validate that provider is provided if sample size > 1
         if test_sample_size > 1 and not provider:
@@ -319,7 +315,9 @@ def main():
         header = f"\n{'=' * 60}\nIntegration Test: OpenRouter Verification\n{'=' * 60}"
         logger.print(header)
 
-        logger.print_info(f"Log file: {log_filename}")
+        logger.print_info(f"Test log:         {test_log_file}")
+        logger.print_info(f"Sample log:       {sample_log_file}")
+        logger.print_info(f"Verify log:       {verify_log_file}")
         logger.print_info(f"OpenRouter Model: {openrouter_model}")
         logger.print_info(f"Local Model:      {local_model}")
         logger.print_info(f"Test Sample Size: {test_sample_size}")
@@ -347,7 +345,7 @@ def main():
             for i in range(test_sample_size):
                 logger.print_info(f"Generating sample {i + 1}/{test_sample_size}...")
                 verification_file = run_logprob_sample_openrouter(
-                    openrouter_model, PROMPT, api_key, provider, logger, log_filename
+                    openrouter_model, PROMPT, api_key, provider, logger, sample_log_file
                 )
                 if not verification_file:
                     logger.print_error(
@@ -371,7 +369,7 @@ def main():
 
             for i, verification_file in enumerate(verification_files):
                 logger.print_info(f"Verifying sample {i + 1}/{len(verification_files)}...")
-                result = run_logprob_verify(verification_file, LOCAL_ENDPOINT, local_model, logger, log_filename)
+                result = run_logprob_verify(verification_file, LOCAL_ENDPOINT, local_model, logger, verify_log_file)
 
                 if result.returncode == 0:
                     passed += 1
@@ -416,7 +414,9 @@ def main():
 
             footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
             logger.print(footer)
-            logger.print(f"Full log saved to: {log_filename}")
+            logger.print(f"Test log: {test_log_file}")
+            logger.print(f"Sample log: {sample_log_file}")
+            logger.print(f"Verify log: {verify_log_file}")
 
 
 if __name__ == "__main__":
