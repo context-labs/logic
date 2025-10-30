@@ -85,14 +85,19 @@ class _StreamTee(io.TextIOBase):
     def encoding(self) -> str:
         return self._encoding
 
-    def write(self, data: str) -> int:
+    def write(self, data: str | bytes) -> int:
         if not data:
             return 0
 
+        if isinstance(data, bytes):
+            text = data.decode(self.encoding, errors="replace")
+        else:
+            text = data
+
         with self._lock:
-            written = self._stream.write(data)
+            written = self._stream.write(text)
             self._stream.flush()
-            clean = _ANSI_ESCAPE_RE.sub("", data)
+            clean = _ANSI_ESCAPE_RE.sub("", text)
             self._mirror.write(clean)
             self._mirror.flush()
             return written
@@ -218,7 +223,9 @@ class Logger:
         self._console_handler = logging.StreamHandler(self._stdout_original)
         self._console_handler.setFormatter(_ConsoleFormatter(enable_colors=self.enable_colors))
         self._console_handler.addFilter(_ConsoleFilter())
-        self._console_handler.setLevel(console_level if console_level is not None else self.console_level)
+        self._console_handler.setLevel(
+            console_level if console_level is not None else self.console_level
+        )
         root_logger.addHandler(self._console_handler)
         self.console_level = self._console_handler.level
 
@@ -231,10 +238,14 @@ class Logger:
 
         # Mirror stdout/stderr so that prints and click.echo are captured.
         if capture_stdout:
-            self._stdout_tee = _StreamTee(self._stdout_original, self._log_file_stream, self._tee_lock)
+            self._stdout_tee = _StreamTee(
+                self._stdout_original, self._log_file_stream, self._tee_lock
+            )
             sys.stdout = self._stdout_tee
         if capture_stderr:
-            self._stderr_tee = _StreamTee(self._stderr_original, self._log_file_stream, self._tee_lock)
+            self._stderr_tee = _StreamTee(
+                self._stderr_original, self._log_file_stream, self._tee_lock
+            )
             sys.stderr = self._stderr_tee
 
     def set_console_level(self, level: int) -> None:
@@ -346,8 +357,12 @@ class Logger:
                     self._emit(level, repr(line), skip_console=(level < self.console_level))
 
         threads = [
-            threading.Thread(target=_reader, args=(process.stdout, stdout_lines, log_stdout_level), daemon=True),
-            threading.Thread(target=_reader, args=(process.stderr, stderr_lines, log_stderr_level), daemon=True),
+            threading.Thread(
+                target=_reader, args=(process.stdout, stdout_lines, log_stdout_level), daemon=True
+            ),
+            threading.Thread(
+                target=_reader, args=(process.stderr, stderr_lines, log_stderr_level), daemon=True
+            ),
         ]
         for thread in threads:
             thread.start()
