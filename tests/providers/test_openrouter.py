@@ -439,25 +439,27 @@ def main():
                     failed += 1
                     logger.print_error(f"Sample {i + 1}: FAILED")
 
+            success_rate = (passed / len(verification_files)) * 100 if verification_files else 0
+            failure_rate = (failed / len(verification_files)) * 100 if verification_files else 0
+
             # Step 5: Report overall results
             logger.print_step("Overall Results:")
             logger.print_info(f"Provider:        {provider}")
             logger.print_info(f"Sample model:    {openrouter_model}")
             logger.print_info(f"Verifier model:  {local_model}")
             logger.print_info(f"Total samples:   {len(verification_files)}")
-            logger.print_success(f"Passed:          {passed}")
-            logger.print_error(f"Failed:          {failed}")
+            logger.print_success(f"Passed:          {passed} {success_rate:.1f}%")
+            logger.print_error(f"Failed:          {failed} {failure_rate:.1f}%")
             logger.print_error(f"Uncertain:       {uncertain}")
-
-            failure_rate = (failed / len(verification_files)) * 100 if verification_files else 0
-            logger.print_info(f"Failure rate:    {failure_rate:.1f}%")
-
-            success_rate = (passed / len(verification_files)) * 100 if verification_files else 0
-            logger.print_info(f"Success rate:    {success_rate:.1f}%")
 
             # Consider test successful if all samples passed
             if passed == len(verification_files):
-                logger.print_success("\n✓ All samples verified successfully!")
+                logger.print("")
+                logger.print_success("All samples verified successfully! This strongly indicates the sampled model is the same as the verifier model.")
+
+            if failed == len(verification_files):
+                logger.print("")
+                logger.print_error("All samples failed verification - it's very unlikely the sampled model is the same as the verifier model.")
 
             logger.print_step("Interpretation Guide:")
             logger.print_info(
