@@ -7,12 +7,15 @@ saves the response with log probabilities for later verification.
 """
 
 import json
+import logging
 import sys
 from datetime import datetime
 from pathlib import Path
 
 import click
 from openai import OpenAI
+
+from .log_utils import Logger
 
 
 @click.command()
@@ -79,6 +82,11 @@ from openai import OpenAI
     "--provider",
     help="Provider to use for OpenRouter (e.g., Fireworks, Together, etc.)",
 )
+@click.option(
+    "--log-file",
+    type=click.Path(),
+    help="Path to log file for capturing DEBUG-level logs",
+)
 def cli(
     endpoint: str,
     model: str,
@@ -92,6 +100,7 @@ def cli(
     stream: bool,
     skip_token_ids: bool,
     provider: str | None,
+    log_file: str | None,
 ):
     """
     Generate verification data by querying an LLM API with logprob support.
@@ -114,6 +123,18 @@ def cli(
                        --model meta-llama/Llama-3.2-3B-Instruct \\
                        --messages-file conversation.json
     """
+    # Set up logging if log file provided
+    logger = None
+    if log_file:
+        logger = Logger(enable_colors=False)  # No colors needed for subprocess
+        logger.setup_file_logging(log_file)
+        # Also set up basic logging to stderr at INFO level
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            datefmt="%H:%M:%S",
+        )
+
     # Validate input
     if not prompt and not messages_file:
         click.echo("Error: Must provide either --prompt or --messages-file", err=True)
@@ -296,6 +317,10 @@ def cli(
     except Exception as e:
         click.echo(f"Error during API call: {e}", err=True)
         sys.exit(1)
+    finally:
+        # Clean up logger
+        if logger:
+            logger.close()
 
 
 if __name__ == "__main__":

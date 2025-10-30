@@ -16,6 +16,7 @@ import traceback
 import click
 
 from .core import ResponseVerifier
+from .log_utils import Logger
 from .models import InvalidLogprobsError
 from .vllm_utils import kill_vllm_server, start_vllm_server
 
@@ -105,6 +106,11 @@ def setup_logging(verbose: bool):
     is_flag=True,
     help="Use text-only matching instead of token IDs (required for OpenRouter and some providers)",
 )
+@click.option(
+    "--log-file",
+    type=click.Path(),
+    help="Path to log file for capturing DEBUG-level logs",
+)
 def cli(
     verification_file: str,
     verifier_endpoint: str,
@@ -119,6 +125,7 @@ def cli(
     vllm_port: int,
     kill_vllm_after: bool,
     text_only_matching: bool,
+    log_file: str | None,
 ):
     """
     Verify LLM responses by comparing log probability distributions.
@@ -147,6 +154,12 @@ def cli(
                        --verifier-model meta-llama/Llama-3.2-3B-Instruct \\
                        --output results.json
     """
+    # Set up logging if log file provided
+    logger = None
+    if log_file:
+        logger = Logger(enable_colors=False)  # No colors needed for subprocess
+        logger.setup_file_logging(log_file)
+
     setup_logging(verbose)
 
     # Color codes
@@ -337,6 +350,10 @@ def cli(
         # Kill vLLM if requested
         if kill_vllm_after and vllm_process:
             kill_vllm_server(vllm_process, verbose)
+
+        # Clean up logger
+        if logger:
+            logger.close()
 
     sys.exit(exit_code)
 
