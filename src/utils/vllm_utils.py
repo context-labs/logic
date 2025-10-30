@@ -16,11 +16,11 @@ def start_vllm_server(model: str, port: int, verbose: bool = False) -> subproces
     Launch a vLLM OpenAI-compatible server and wait until its health endpoint is ready.
     """
     # Check if the port is already in use
-    for conn in psutil.net_connections(kind='inet'):
-        if conn.status == 'LISTEN' and conn.laddr.port == port:
+    for conn in psutil.net_connections(kind="inet"):
+        if conn.status == "LISTEN" and conn.laddr.port == port:
             click.echo(f"Error: Port {port} is already in use (PID: {conn.pid})", err=True)
             sys.exit(1)
-    
+
     click.echo(f"\nStarting vLLM server with model {model} on port {port}...")
 
     cmd = [

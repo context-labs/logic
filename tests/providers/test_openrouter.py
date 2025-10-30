@@ -56,7 +56,13 @@ def get_openrouter_api_key(logger: Logger):
 
 
 def run_logprob_sample_openrouter(
-    openrouter_model, prompt, api_key, provider, logger: Logger, sample_log_file: Path, output_file: Path
+    openrouter_model,
+    prompt,
+    api_key,
+    provider,
+    logger: Logger,
+    sample_log_file: Path,
+    output_file: Path,
 ):
     """Run logprob-sample with OpenRouter."""
     cmd = [

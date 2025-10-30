@@ -122,7 +122,9 @@ def run_logprob_sample(endpoint, model, prompt, logger: Logger, log_file: Path):
         return None
 
 
-def run_logprob_verify(verification_file, verifier_endpoint, verifier_model, logger: Logger, log_file: Path):
+def run_logprob_verify(
+    verification_file, verifier_endpoint, verifier_model, logger: Logger, log_file: Path
+):
     """Run logprob-verify command."""
     logger.print_step("Running logprob-verify")
 
@@ -199,7 +201,9 @@ def main():
             truncate=True,
         )
 
-        header = f"\n{'=' * 60}\nIntegration Test: FAILED VERIFICATION (Different Models)\n{'=' * 60}"
+        header = (
+            f"\n{'=' * 60}\nIntegration Test: FAILED VERIFICATION (Different Models)\n{'=' * 60}"
+        )
         logger.print(header)
 
         logger.print_info(f"Test log:         {test_log_file}")
@@ -221,7 +225,9 @@ def main():
                 return 1
 
             # Run logprob-sample with first model
-            verification_file = run_logprob_sample(ENDPOINT, sampling_model, PROMPT, logger, sample_log_file)
+            verification_file = run_logprob_sample(
+                ENDPOINT, sampling_model, PROMPT, logger, sample_log_file
+            )
             if not verification_file:
                 logger.print_error("Failed to generate verification data")
                 return 1
@@ -237,7 +243,9 @@ def main():
                 return 1
 
             # Run logprob-verify with second model
-            result = run_logprob_verify(verification_file, ENDPOINT, verifier_model, logger, verify_log_file)
+            result = run_logprob_verify(
+                verification_file, ENDPOINT, verifier_model, logger, verify_log_file
+            )
 
             # Parse the verification result
             logger.print_step("Checking verification results")
