@@ -355,7 +355,7 @@ def main():
                 return 1
 
             # Step 2: Generate all samples from OpenRouter (while vLLM is starting in background)
-            logger.print_step(f"Generating {test_sample_size} samples from OpenRouter")
+            logger.print_step(f"Generating {test_sample_size} samples from OpenRouter with concurrency: {max_workers}")
             verification_files = []
             sample_log_files = []
 
