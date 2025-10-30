@@ -12,7 +12,6 @@ import logging
 import re
 import sys
 import threading
-from collections.abc import Iterable
 from pathlib import Path
 
 _ANSI_ESCAPE_RE = re.compile(r"\033\[[0-9;]+m")
@@ -80,10 +79,7 @@ class _StreamTee(io.TextIOBase):
         if not data:
             return 0
 
-        if isinstance(data, bytes):
-            text = data.decode(self.encoding, errors="replace")
-        else:
-            text = data
+        text = data.decode(self.encoding, errors="replace") if isinstance(data, bytes) else data
 
         with self._lock:
             written = self._stream.write(text)

@@ -54,7 +54,9 @@ def get_openrouter_api_key(logger: Logger):
     return api_key
 
 
-def run_logprob_sample_openrouter(openrouter_model, prompt, api_key, provider, logger: Logger, sample_log_file: Path):
+def run_logprob_sample_openrouter(
+    openrouter_model, prompt, api_key, provider, logger: Logger, sample_log_file: Path
+):
     """Run logprob-sample with OpenRouter."""
     cmd = [
         "uv",
@@ -176,7 +178,9 @@ def wait_for_vllm_health(process, port, logger: Logger, max_attempts=60):
 
             if attempt < max_attempts - 1:
                 if attempt == 0:
-                    logger.print_info("Waiting for vLLM to be ready (downloading model if needed)...")
+                    logger.print_info(
+                        "Waiting for vLLM to be ready (downloading model if needed)..."
+                    )
                 elif attempt % 5 == 0:
                     logger.print_info(f"Still waiting... ({attempt}/{max_attempts} attempts)")
                 time.sleep(2)
@@ -212,7 +216,9 @@ def kill_vllm(process, logger: Logger):
     logger.print_success("vLLM server stopped")
 
 
-def run_logprob_verify(verification_file, verifier_endpoint, verifier_model, logger: Logger, verify_log_file: Path):
+def run_logprob_verify(
+    verification_file, verifier_endpoint, verifier_model, logger: Logger, verify_log_file: Path
+):
     """Run logprob-verify command."""
     cmd = [
         "uv",
@@ -365,7 +371,9 @@ def main():
 
             for i, verification_file in enumerate(verification_files):
                 logger.print_info(f"Verifying sample {i + 1}/{len(verification_files)}...")
-                result = run_logprob_verify(verification_file, LOCAL_ENDPOINT, local_model, logger, verify_log_file)
+                result = run_logprob_verify(
+                    verification_file, LOCAL_ENDPOINT, local_model, logger, verify_log_file
+                )
 
                 if result.returncode == 0:
                     passed += 1
@@ -410,7 +418,7 @@ def main():
 
             footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
             logger.print(footer)
-            logger.print_info(f"Debug logs written to:")
+            logger.print_info("Debug logs written to:")
             logger.print_info(f"- Test log: {test_log_file}")
             logger.print_info(f"- Sample log: {sample_log_file}")
             logger.print_info(f"- Verify log: {verify_log_file}")
