@@ -18,6 +18,7 @@ import sys
 import time
 import traceback
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -318,7 +319,9 @@ def main():
         logger.print(header)
 
         logger.print_info(f"Test log:         {test_log_file}")
-        logger.print_info(f"Sample log:       {sample_log_file}")
+        logger.print_info(
+            f"Sample logs:      {sample_log_file.parent}/log_sample_{timestamp}_*.txt"
+        )
         logger.print_info(f"Verify log:       {verify_log_file}")
         logger.print_info(f"OpenRouter Model: {openrouter_model}")
         logger.print_info(f"Local Model:      {local_model}")
@@ -344,17 +347,53 @@ def main():
             # Step 2: Generate all samples from OpenRouter (while vLLM is starting in background)
             logger.print_step(f"Generating {test_sample_size} samples from OpenRouter")
             verification_files = []
-            for i in range(test_sample_size):
-                logger.print_info(f"Generating sample {i + 1}/{test_sample_size}...")
-                verification_file = run_logprob_sample_openrouter(
-                    openrouter_model, PROMPT, api_key, provider, logger, sample_log_file
-                )
-                if not verification_file:
-                    logger.print_error(
-                        f"Failed to generate verification data {i + 1}/{test_sample_size} from OpenRouter"
+            sample_log_files = []
+
+            # Use ThreadPoolExecutor for concurrent sample generation
+            max_workers = min(test_sample_size, 5)  # Max 5 concurrent requests
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                # Submit all sample generation tasks
+                futures = {}
+                for i in range(test_sample_size):
+                    # Create separate log file for each sample to avoid interleaving
+                    sample_log_file_i = VERIFICATION_DIR / f"log_sample_{timestamp}_{i}.txt"
+                    sample_log_files.append(sample_log_file_i)
+
+                    future = executor.submit(
+                        run_logprob_sample_openrouter,
+                        openrouter_model,
+                        PROMPT,
+                        api_key,
+                        provider,
+                        logger,
+                        sample_log_file_i,
                     )
-                    return 1
-                verification_files.append(verification_file)
+                    futures[future] = i
+
+                # Collect results as they complete
+                completed = 0
+                for future in as_completed(futures):
+                    i = futures[future]
+                    completed += 1  # noqa: SIM113
+                    logger.print_info(
+                        f"Sample {completed}/{test_sample_size} completed (index {i})..."
+                    )
+
+                    try:
+                        verification_file = future.result()
+                        if not verification_file:
+                            logger.print_error(
+                                f"Failed to generate verification data for sample {i} from OpenRouter"
+                            )
+                            return 1
+                        verification_files.append((i, verification_file))
+                    except Exception as e:
+                        logger.print_error(f"Exception generating sample {i}: {e}")
+                        return 1
+
+            # Sort verification files by original index to maintain order
+            verification_files.sort(key=lambda x: x[0])
+            verification_files = [vf for _, vf in verification_files]
 
             logger.print_success(f"Generated all {test_sample_size} samples from OpenRouter")
 
@@ -420,7 +459,12 @@ def main():
             logger.print(footer)
             logger.print_step("Debug logs written to:")
             logger.print_info(f"Test log: {test_log_file}")
-            logger.print_info(f"Sample log: {sample_log_file}")
+            if len(sample_log_files) == 1:
+                logger.print_info(f"Sample log: {sample_log_files[0]}")
+            else:
+                logger.print_info(f"Sample logs: ({len(sample_log_files)} files)")
+                for i, log_file in enumerate(sample_log_files):
+                    logger.print_info(f"  [{i}] {log_file}")
             logger.print_info(f"Verify log: {verify_log_file}")
 
 
