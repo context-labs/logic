@@ -996,8 +996,6 @@ class ResponseVerifier:
             else:
                 clean_positions.append(pos)
 
-        # Sample positions intelligently
-
         if len(clean_positions) >= n_samples:
             # Sample exactly n_samples clean positions
             positions = random.sample(clean_positions, n_samples)
