@@ -1150,7 +1150,7 @@ class ResponseVerifier:
 
         return logprob_pairs
 
-    def perform_ks_test(self, pairs: list[LogProbPair]) -> KSTestResult:
+    def perform_ks_test(self, pairs: list[LogProbPair], rounding_positions: int = 3) -> KSTestResult:
         """
         Perform Kolmogorov-Smirnov test on the log probability pairs.
 
@@ -1163,8 +1163,8 @@ class ResponseVerifier:
         if not pairs:
             raise InvalidLogprobsError("No pairs provided for KS test")
 
-        logprobs1 = np.array([p.logprob1 for p in pairs])
-        logprobs2 = np.array([p.logprob2 for p in pairs])
+        logprobs1 = np.array([round(p.logprob1, rounding_positions) for p in pairs])
+        logprobs2 = np.array([round(p.logprob2, rounding_positions) for p in pairs])
 
         # Calculate differences
         differences = logprobs1 - logprobs2
@@ -1220,6 +1220,8 @@ class ResponseVerifier:
         pairs = await self.sample_logprobs(
             request, logprobs, n_samples, min_verifiable_positions, response_content
         )
+
+        logger.debug(f"Pairs: {pairs}")
 
         if not pairs:
             raise InvalidLogprobsError("No valid logprob pairs could be generated for comparison")
