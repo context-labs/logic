@@ -26,6 +26,20 @@ tasks:
         ./scripts/download_models.sh;
         echo "✓ Models downloaded!";
 
+  demo:test-success:
+    desc: Run test success demo
+    cmds:
+      - |
+        echo "==> Running test success demo";
+        uv run python tests/integration/test_success.py --verbose
+
+  demo:test-failure:
+    desc: Run test failure demo
+    cmds:
+      - |
+        echo "==> Running test failure demo";
+        uv run python tests/integration/test_failure.py --verbose
+
   test:
     desc: Run tests
     cmds:

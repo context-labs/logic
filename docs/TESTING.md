@@ -9,7 +9,7 @@ The repo supports two modes of testing:
 
 ```bash
 # Start server with a small model
-python -m vllm.entrypoints.openai.api_server \
+uv run python -m vllm.entrypoints.openai.api_server \
   --model Qwen/Qwen2-1.5B-Instruct \
   --port 8000
 ```
@@ -40,7 +40,7 @@ uv run logprob-sample \
   --prompt "Explain quantum computing"
 
 # Switch to different model
-python -m vllm.entrypoints.openai.api_server \
+uv run python -m vllm.entrypoints.openai.api_server \
   --model meta-llama/Llama-3.1-8B-Instruct \
   --port 8000
 
@@ -57,14 +57,14 @@ Test verification with OpenRouter as the sample source and local vLLM as the ver
 
 ```bash
 # Should pass - same model
-python tests/providers/test_openrouter.py \
+uv run python tests/providers/test_openrouter.py \
   --openrouter-model "meta-llama/llama-3.1-8b-instruct" \
   --local-model "meta-llama/Llama-3.1-8B-Instruct" \
   --test-sample-size 15 \
   --provider "Fireworks"
 
 # Should fail - different models
-python tests/providers/test_openrouter.py \
+uv run python tests/providers/test_openrouter.py \
   --openrouter-model "meta-llama/llama-3.1-8b-instruct" \
   --local-model "mistralai/Mistral-7B-Instruct-v0.3" \
   --test-sample-size 15 \
