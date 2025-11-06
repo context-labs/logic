@@ -49,7 +49,7 @@ def start_vllm(model, port, logger: Logger):
     logger.print_step(f"Starting vLLM server with {model} on port {port}")
     logger.print_info("Waiting for server to start...")
     try:
-        process = start_vllm_server(model, port, verbose=False)
+        process = start_vllm_server(model, port, verbose=True)
     except SystemExit:
         logger.print_error("Server failed to start")
         return None
@@ -68,7 +68,9 @@ def kill_vllm(process, logger: Logger):
     logger.print_success("vLLM server stopped")
 
 
-def run_logprob_sample(endpoint, model, prompt, logger: Logger, log_file: Path):
+def run_logprob_sample(
+    endpoint, model, prompt, logger: Logger, log_file: Path, output_file: Path
+):
     """Run logprob-sample command."""
     logger.print_step("Running logprob-sample")
 
@@ -84,6 +86,8 @@ def run_logprob_sample(endpoint, model, prompt, logger: Logger, log_file: Path):
         prompt,
         "--log-file",
         str(log_file),
+        "--output",
+        str(output_file),
     ]
 
     logger.print_info(f"Command: {' '.join(cmd)}")
@@ -97,19 +101,22 @@ def run_logprob_sample(endpoint, model, prompt, logger: Logger, log_file: Path):
 
     logger.print_success("Sample generated successfully")
 
-    # Find the generated file
-    verification_files = sorted(DEBUG_DIR.glob("verification_data_*.json"))
-    if verification_files:
-        latest_file = verification_files[-1]
-        logger.print_info(f"Generated file: {latest_file}")
-        return latest_file
-    else:
-        logger.print_error("No verification file found")
+    # Verify the output file was created
+    if not output_file.exists():
+        logger.print_error(f"Output file not found: {output_file}")
         return None
+
+    logger.print_info(f"Generated file: {output_file}")
+    return output_file
 
 
 def run_logprob_verify(
-    verification_file, verifier_endpoint, verifier_model, logger: Logger, log_file: Path
+    verification_file,
+    verifier_endpoint,
+    verifier_model,
+    logger: Logger,
+    log_file: Path,
+    output_file: Path,
 ):
     """Run logprob-verify command."""
     logger.print_step("Running logprob-verify")
@@ -128,6 +135,8 @@ def run_logprob_verify(
         "30",
         "--log-file",
         str(log_file),
+        "--output",
+        str(output_file),
     ]
 
     logger.print_info(f"Command: {' '.join(cmd)}")
@@ -179,6 +188,8 @@ def main():
     test_log_file = DEBUG_DIR / f"log_test_{timestamp}.txt"
     sample_log_file = DEBUG_DIR / f"log_sample_{timestamp}.txt"
     verify_log_file = DEBUG_DIR / f"log_verify_{timestamp}.txt"
+    output_file = DEBUG_DIR / f"verification_data_{timestamp}.json"
+    verify_results_file = DEBUG_DIR / f"verification_results_{timestamp}.json"
 
     with Logger(enable_colors=True) as logger:
         logger.setup_file_logging(
@@ -192,11 +203,13 @@ def main():
         header = f"\n{'=' * 60}\nIntegration Test: SUCCESSFUL VERIFICATION (Same Model)\n{'=' * 60}"
         logger.print(header)
 
-        logger.print_info(f"Test log:         {test_log_file}")
-        logger.print_info(f"Sample log:       {sample_log_file}")
-        logger.print_info(f"Verify log:       {verify_log_file}")
-        logger.print_info(f"Sampling Model:     {sampling_model}")
-        logger.print_info(f"Verification Model: {verifier_model}")
+        logger.print_info(f"Test log:             {test_log_file}")
+        logger.print_info(f"Sample log:           {sample_log_file}")
+        logger.print_info(f"Verify log:           {verify_log_file}")
+        logger.print_info(f"Verification data:    {output_file}")
+        logger.print_info(f"Verification results: {verify_results_file}")
+        logger.print_info(f"Sampling Model:       {sampling_model}")
+        logger.print_info(f"Verification Model:   {verifier_model}")
 
         vllm_process = None
 
@@ -212,7 +225,7 @@ def main():
 
             # Run logprob-sample
             verification_file = run_logprob_sample(
-                ENDPOINT, sampling_model, PROMPT, logger, sample_log_file
+                ENDPOINT, sampling_model, PROMPT, logger, sample_log_file, output_file
             )
             if not verification_file:
                 logger.print_error("Failed to generate verification data")
@@ -220,7 +233,12 @@ def main():
 
             # Run logprob-verify
             result = run_logprob_verify(
-                verification_file, ENDPOINT, verifier_model, logger, verify_log_file
+                verification_file,
+                ENDPOINT,
+                verifier_model,
+                logger,
+                verify_log_file,
+                verify_results_file,
             )
 
             # Parse the verification file to get the results
@@ -254,10 +272,12 @@ def main():
 
             footer = f"\n{'=' * 60}\nTest completed\n{'=' * 60}\n"
             logger.print(footer)
-            logger.print_step("Debug logs written to:")
-            logger.print_info(f"Test log: {test_log_file}")
-            logger.print_info(f"Sample log: {sample_log_file}")
-            logger.print_info(f"Verify log: {verify_log_file}")
+            logger.print_step("Debug logs and data written to:")
+            logger.print_info(f"Test log:             {test_log_file}")
+            logger.print_info(f"Sample log:           {sample_log_file}")
+            logger.print_info(f"Verify log:           {verify_log_file}")
+            logger.print_info(f"Verification data:    {output_file}")
+            logger.print_info(f"Verification results: {verify_results_file}")
 
 
 if __name__ == "__main__":

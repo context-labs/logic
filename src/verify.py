@@ -335,6 +335,10 @@ def cli(
                 .replace(YELLOW, "")
                 .replace(RESET, "")
                 .strip(),
+                "response": {
+                    "content": response_content,
+                    "logprobs": logprobs,
+                },
             }
 
             try:

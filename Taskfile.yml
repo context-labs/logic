@@ -26,19 +26,43 @@ tasks:
         ./scripts/download_models.sh;
         echo "✓ Models downloaded!";
 
+  demo:verification-success:
+    desc: Demo statistical verification with pre-generated logprobs (no vLLM required)
+    cmds:
+      - |
+        echo "==> Running verification comparison demo";
+        echo "";
+        echo "This demo uses pre-generated logprobs to demonstrate the statistical verification (samples are in the examples/ folder)";
+        echo "";
+        uv run python scripts/compare_logprobs.py \
+          -s examples/success_sample.json \
+          -v examples/success_verify.json
+
+  demo:verification-failure :
+    desc: Demo statistical verification with pre-generated logprobs (no vLLM required)
+    cmds:
+      - | 
+        echo "==> Running verification comparison demo";
+        echo "";
+        echo "This demo uses pre-generated logprobs to demonstrate the statistical verification (samples are in the examples/ folder)";
+        echo "";
+        uv run python scripts/compare_logprobs.py \
+          -s examples/failure_sample.json \
+          -v examples/failure_verify.json
+
   demo:test-success:
     desc: Run test success demo
     cmds:
       - |
         echo "==> Running test success demo";
-        uv run python tests/integration/test_success.py --verbose
+        uv run python tests/integration/test_success.py
 
   demo:test-failure:
     desc: Run test failure demo
     cmds:
       - |
         echo "==> Running test failure demo";
-        uv run python tests/integration/test_failure.py --verbose
+        uv run python tests/integration/test_failure.py
 
   test:
     desc: Run tests

@@ -42,9 +42,6 @@ For more details on the LOGIC methodology, see [METHODOLOGY.md](docs/METHODOLOGY
 git clone https://github.com/context-labs/logic
 cd logic
 
-# Install VLLM
-pip install vllm
-
 # Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
@@ -61,7 +58,15 @@ task setup
 Run a full end-to-end test flow with successful and unsuccessful test cases:
 
 ```bash
-# Use the tools
+# Run verification statistics on pre-generated sample outputs:
+task demo:verification-success
+task demo:verification-failure
+
+# Requires a machine with vLLM support (i.e. with GPUs):
+task demo:test-success
+task demo:test-failure
+
+# Run the CLI tools directly:
 uv run logprob-sample --help
 uv run logprob-verify --help
 ```
