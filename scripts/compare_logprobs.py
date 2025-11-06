@@ -7,7 +7,6 @@ It loads pre-generated sample and verification response files and performs the
 statistical comparison.
 """
 
-import asyncio
 import json
 import sys
 from pathlib import Path
@@ -17,8 +16,6 @@ import click
 # Add src to path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-
-from src.core import ResponseVerifier
 
 
 @click.command()
