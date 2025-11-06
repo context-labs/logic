@@ -30,28 +30,87 @@ For more details on the LOGIC methodology, see [METHODOLOGY.md](docs/METHODOLOGY
 
 ### Prerequisites
 
-- [Python](https://www.python.org) 3.11 or higher
-- [uv](https://github.com/astral-sh/uv) package manager
-- [Task](https://taskfile.dev) task runner
-- [vLLM](https://github.com/vllm-project/vllm) inference engine
+- [uv](https://github.com/astral-sh/uv) package manager (manages Python automatically)
+- [Task](https://taskfile.dev) task runner (optional but recommended)
+- GPU-enabled machine for running vLLM verification (optional - see below)
+
+**Note**: You don't need to install Python manually! The repository is configured as a self-contained workspace where `uv` automatically manages the Python version (3.11) and all dependencies.
+
+**GPU Requirements**: Full verification requires [vLLM](https://github.com/vllm-project/vllm) with GPU support (NVIDIA CUDA or AMD ROCm). However, you can still:
+- Use the package as a library without vLLM
+- Run statistical comparisons on pre-generated samples (see Quick Start demos)
+- Develop and test on any machine (vLLM is an optional dev dependency)
 
 ### Setup
 
 ```bash
-# Clone and install
+# Clone the repository
 git clone https://github.com/context-labs/logic
 cd logic
 
-# Install uv
+# Install uv (if not already installed)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Install Task (optional but recommended)
 brew install go-task  # macOS
 # Or see https://taskfile.dev/installation/
 
-# Setup environment
-task setup
+# Option 1: Full setup with dev dependencies (includes vLLM - may fail on non-GPU machines)
+task setup              # or: uv sync --all-extras
+
+# Option 2: Install only core dependencies (no vLLM, works on any machine)
+uv sync                 # Installs just the runtime dependencies
+
+# That's it! The environment is ready to use.
 ```
+
+**Troubleshooting**: If vLLM installation fails on your Mac:
+- Use Option 2 above to skip vLLM
+- You can still use the library and run demos with pre-generated data
+- For full verification, use a GPU-enabled Linux machine
+
+### How It Works (Like Conda Environments)
+
+This repository is configured as a complete workspace:
+- **`.python-version`**: Specifies Python 3.11 (auto-installed by uv)
+- **`pyproject.toml`**: Defines all dependencies and project metadata
+- **`uv.lock`**: Locks exact versions for reproducibility
+- **`[tool.uv]` config**: Tells uv to manage Python installations automatically
+
+When you run `task setup` or `uv sync`, it:
+1. Installs Python 3.11 if not present
+2. Creates an isolated virtual environment
+3. Installs all dependencies with exact versions from `uv.lock`
+
+No need to manually manage Python versions or virtual environments!
+
+### Environment Management Commands
+
+Common tasks (similar to conda commands):
+
+```bash
+# Install/sync environment (like: conda env create/update)
+task setup                   # or: uv sync --all-extras
+
+# Run commands in the environment (like: conda run)
+uv run python script.py      # Run any Python script
+uv run pytest               # Run pytest
+uv run logprob-sample --help # Run CLI tools
+
+# Add a new dependency (like: conda install)
+uv add package-name         # Adds to pyproject.toml and installs
+
+# Update dependencies (like: conda update --all)
+task update:deps            # or: uv lock --upgrade && uv sync
+
+# Check which Python is being used
+uv run which python         # Shows the virtual environment Python
+
+# Clean environment (removes .venv)
+rm -rf .venv && task setup  # Recreate from scratch
+```
+
+No need for `conda activate` - just prefix commands with `uv run`!
 
 ## Quick Start
 

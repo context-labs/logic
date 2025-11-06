@@ -19,8 +19,8 @@ dependencies = [
     "numpy>=1.24.0",
     "scipy>=1.10.0",
     "transformers>=4.30.0",
-    "sentencepiece>=0.1.99",  # Required for LlamaTokenizer
-    "protobuf>=3.20.0",  # Required for transformers tokenizers
+    "sentencepiece>=0.1.99", # Required for LlamaTokenizer
+    "protobuf>=3.20.0",      # Required for transformers tokenizers
     "openai>=1.0.0",
     "click>=8.0.0",
     "pydantic>=2.0.0",
@@ -30,7 +30,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0.0", "pytest-asyncio>=0.21.0", "ruff>=0.1.0", "vllm>=0.11.0", "setuptools>=68.0.0"]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+    "ruff>=0.1.0",
+    "vllm>=0.11.0",
+    "setuptools>=68.0.0",
+]
 
 [project.scripts]
 logprob-sample = "src.sample:cli"
@@ -42,6 +48,16 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
+
+[tool.uv]
+# Automatically manage Python installations
+managed = true
+# Use the project's .python-version file
+python-preference = "only-managed"
+
+[tool.uv.pip]
+# Generate hashes for security
+generate-hashes = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
